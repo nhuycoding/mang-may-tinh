@@ -216,3 +216,28 @@ def _strip_managed_hosts_block(content: str) -> str:
         if not inside:
             out.append(line)
     return "\n".join(out).rstrip() + "\n"
+
+
+def install_console_close_handler(on_close) -> None:
+    """Register a Windows console control handler so clicking 'X' restores DNS cleanly."""
+    if sys.platform != "win32":
+        return
+    try:
+        import win32api  # type: ignore
+
+        def _ctrl_handler(ctrl_type: int) -> bool:
+            # 0=CTRL_C, 1=CTRL_BREAK, 2=CTRL_CLOSE (X button), 5=LOGOFF, 6=SHUTDOWN
+            if ctrl_type in (0, 1, 2, 5, 6):
+                try:
+                    on_close()
+                except Exception:
+                    pass
+                if ctrl_type in (2, 5, 6):
+                    return True
+            return False
+
+        # Keep a reference on the function to prevent garbage collection of the callback
+        install_console_close_handler._handler = _ctrl_handler  # type: ignore[attr-defined]
+        win32api.SetConsoleCtrlHandler(_ctrl_handler, True)
+    except Exception as exc:
+        logger.debug("Could not install Windows console close handler: %s", exc)

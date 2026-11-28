@@ -15,6 +15,7 @@ import sys
 
 from agent.src.config import AgentConfig
 from agent.src.service.agent_core import AgentCore
+from agent.src.service.network_dns import install_console_close_handler
 
 logging.basicConfig(
     level=logging.INFO,
@@ -77,6 +78,7 @@ def main() -> None:
             enable_tray_watchdog=enable_watchdog,
             dry_run=cfg.dry_run,
         )
+        install_console_close_handler(core.stop)
         try:
             core.start()
         except KeyboardInterrupt:
