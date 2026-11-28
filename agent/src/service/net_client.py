@@ -145,6 +145,7 @@ class AgentNetClient:
         current_policy_version: int,
         client_time_iso: str,
         clock_tamper_detected: bool,
+        app_friendly_names: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         with self._build_client() as client:
             resp = client.post(
@@ -156,6 +157,7 @@ class AgentNetClient:
                     "current_policy_version": current_policy_version,
                     "client_time": client_time_iso,
                     "clock_tamper_detected": clock_tamper_detected,
+                    "app_friendly_names": app_friendly_names or {},
                 },
             )
             resp.raise_for_status()

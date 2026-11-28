@@ -7,7 +7,7 @@ import socket
 import threading
 from typing import Any, Callable
 
-from dnslib import CNAME, QTYPE, RCODE, RR, A, DNSRecord
+from dnslib import CNAME, QTYPE, RCODE, RR, A, DNSQuestion, DNSRecord
 from dnslib.server import BaseResolver, DNSServer
 
 logger = logging.getLogger("ogk.dns_proxy")
@@ -23,6 +23,60 @@ SAFESEARCH_CNAME_MAP: dict[str, str] = {
     "duckduckgo.com": "safe.duckduckgo.com.",
     "www.duckduckgo.com": "safe.duckduckgo.com.",
 }
+
+# Background CDN, telemetry, ad-tech, OS/browser update, and OCSP domains excluded from
+# "Top visited domains" telemetry so parents see real sites rather than background noise.
+INFRASTRUCTURE_NOISE_DOMAINS: frozenset[str] = frozenset({
+    # Google / Chrome / YouTube CDN & telemetry
+    "gvt1.com", "gvt2.com", "gvt3.com", "gstatic.com", "googleapis.com",
+    "googleusercontent.com", "googlevideo.com", "ytimg.com", "ggpht.com",
+    "google-analytics.com", "googletagmanager.com", "googlesyndication.com",
+    "googleadservices.com", "doubleclick.net", "2mdn.net", "1e100.net",
+    "pki.goog", "withgoogle.com", "app-measurement.com",
+    # Microsoft / Windows / Edge telemetry & CDN
+    "msftconnecttest.com", "msftncsi.com", "windowsupdate.com",
+    "msedge.net", "msocsp.com", "msecnd.net", "azureedge.net",
+    "trafficmanager.net", "windows.net", "virtualearth.net", "clarity.ms",
+    "skypeassets.com", "bing.net",
+    # Meta / TikTok / Zalo background CDNs
+    "fbcdn.net", "fbsbx.com", "facebook.net", "cdninstagram.com",
+    "tiktokcdn.com", "tiktokv.com", "byteoversea.com", "ibytedtos.com", "muscdn.com",
+    "zadn.vn", "zalocdn.com", "zaloapp.com",
+    # Gaming / App CDNs (keeps main domains like roblox.com)
+    "rbxcdn.com", "steamstatic.com", "steamcontent.com", "epicgames.dev",
+    # Major CDNs, cloud, fonts & JS libraries
+    "cloudfront.net", "amazonaws.com", "akamai.net", "akamaized.net",
+    "akamaihd.net", "akadns.net", "akamaiedge.net", "edgekey.net",
+    "edgesuite.net", "fastly.net", "fastlylb.net", "cloudflare.com",
+    "cloudflare-dns.com", "cloudflareinsights.com", "jsdelivr.net",
+    "unpkg.com", "cdnjs.com", "bootstrapcdn.com", "jquery.com",
+    "fontawesome.com", "typekit.net", "gravatar.com", "wp.com",
+    # Analytics, tracking & ad networks
+    "scorecardresearch.com", "quantserve.com", "criteo.com", "criteo.net",
+    "taboola.com", "outbrain.com", "adnxs.com", "rubiconproject.com",
+    "pubmatic.com", "openx.net", "casalemedia.com", "adsrvr.org",
+    "demdex.net", "omtrdc.net", "nr-data.net", "newrelic.com",
+    "sentry.io", "datadoghq.com", "branch.io", "appsflyer.com",
+    "adjust.com", "onesignal.com", "intercom.io", "hotjar.com",
+    "mixpanel.com", "amplitude.com", "segment.io", "segment.com",
+    # TLS / OCSP / CA / local suffixes
+    "digicert.com", "sectigo.com", "comodoca.com", "globalsign.com",
+    "globalsign.net", "entrust.net", "letsencrypt.org", "lencr.org",
+    "identrust.com", "usertrust.com", "verisign.com", "symcb.com",
+    "symcd.com", "thawte.com", "geotrust.com",
+    "arpa", "local", "localhost", "localdomain", "lan", "home", "internal",
+})
+
+
+def is_infrastructure_noise_domain(sld: str) -> bool:
+    """Return True if `sld` is a background CDN/telemetry/OCSP/local domain."""
+    host = sld.strip().lower().rstrip(".")
+    if not host or "." not in host:
+        return True
+    if host in INFRASTRUCTURE_NOISE_DOMAINS:
+        return True
+    tld = host.rsplit(".", 1)[-1]
+    return tld in ("arpa", "local", "localhost", "localdomain", "lan", "home", "internal")
 
 
 def extract_sld(qname: str) -> str:
@@ -148,12 +202,36 @@ class OGKDNSResolver(BaseResolver):
                 )
                 return reply
 
-        # 3. SafeSearch Enforcement (F2)
+        # 3. SafeSearch Enforcement (F2): return CNAME + resolved upstream A/AAAA records
         if safesearch and qname in SAFESEARCH_CNAME_MAP:
             target = SAFESEARCH_CNAME_MAP[qname]
             reply = request.reply()
-            reply.add_answer(RR(request.q.qname, QTYPE.CNAME, rdata=CNAME(target), ttl=300))
             self._emit_event("domain_query", sld, f"SafeSearch enforced -> {target}")
+
+            if qtype == QTYPE.CNAME:
+                reply.add_answer(RR(request.q.qname, QTYPE.CNAME, rdata=CNAME(target), ttl=300))
+                return reply
+
+            if qtype in (QTYPE.A, QTYPE.AAAA):
+                reply.add_answer(RR(request.q.qname, QTYPE.CNAME, rdata=CNAME(target), ttl=300))
+                try:
+                    upstream_req = DNSRecord(q=DNSQuestion(target, qtype))
+                    upstream_reply = self._forward_upstream(upstream_req)
+                    for rr in upstream_reply.rr:
+                        reply.add_answer(rr)
+                except Exception as exc:
+                    logger.debug("SafeSearch upstream chase failed for %s (%s): %s", target, qtype, exc)
+                return reply
+
+            # Other query types (e.g. HTTPS/SVCB type 65): resolve target upstream without dangling CNAME
+            try:
+                upstream_req = DNSRecord(q=DNSQuestion(target, qtype))
+                upstream_reply = self._forward_upstream(upstream_req)
+                reply.header.rcode = upstream_reply.header.rcode
+                for rr in upstream_reply.rr:
+                    reply.add_answer(rr)
+            except Exception:
+                pass
             return reply
 
         # 4. Allowed query -> log SLD only and forward upstream

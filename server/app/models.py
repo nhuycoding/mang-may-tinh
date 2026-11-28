@@ -438,3 +438,13 @@ class AuditLog(Base):
     old_value_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     new_value_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+class AppMetadata(Base):
+    """Cached Windows PE FileDescription / friendly display names per executable."""
+
+    __tablename__ = "app_metadata"
+
+    process_name: Mapped[str] = mapped_column(String(120), primary_key=True)
+    friendly_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

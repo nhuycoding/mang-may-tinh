@@ -128,7 +128,12 @@
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
               {% for item in summary.top_apps %}
               <tr>
-                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">{{ item.name }}</td>
+                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
+                  {{ item.display_name or item.name }}
+                  {% if item.display_name and item.display_name.lower() != item.name.lower() %}
+                  <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ item.name }})</span>
+                  {% endif %}
+                </td>
                 <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300">{{ item.minutes }} {{ t.unit_min }}</td>
               </tr>
               {% endfor %}
@@ -210,7 +215,7 @@
           <div>{{ t.dev_policy }}: <span class="font-semibold text-slate-800 dark:text-slate-100">v{{ dev.current_policy_version }}</span></div>
           <div>{{ t.dev_used_today }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ (dev.used_quota_sec_today / 60) | round(1) }}m</span></div>
           <div>{{ t.dev_clock_skew }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ dev.last_clock_skew_sec }}s</span></div>
-          <div>{{ t.dev_heartbeat }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ dev.last_heartbeat_at.strftime('%H:%M UTC') if dev.last_heartbeat_at else t.dev_never }}</span></div>
+          <div>{{ t.dev_heartbeat }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ (dev.last_heartbeat_at | vn_time('%H:%M (UTC+7)')) if dev.last_heartbeat_at else t.dev_never }}</span></div>
         </div>
 
         {% if not dev.is_revoked %}
@@ -401,11 +406,11 @@
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
             {% for log in audit_logs %}
             <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-              <td class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ log.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+              <td class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ log.timestamp | vn_time('%Y-%m-%d %H:%M:%S') }}</td>
               <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">{{ log.actor_email }}</td>
               <td class="px-3 py-2 text-xs font-mono text-slate-600 dark:text-slate-300">{{ log.source_ip }}</td>
-              <td class="px-3 py-2"><span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-xs font-mono">{{ log.action }}</span></td>
-              <td class="px-3 py-2 text-xs text-slate-600 dark:text-slate-300 max-w-md truncate">{{ log.new_value_json or '-' }}</td>
+              <td class="px-3 py-2"><span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-xs font-medium whitespace-nowrap">{{ log.action | human_action(lang) }}</span></td>
+              <td class="px-3 py-2 text-xs text-slate-600 dark:text-slate-300 max-w-md">{{ log.action | human_audit_summary(log.new_value_json, lang) }}</td>
             </tr>
             {% else %}
             <tr>
@@ -585,6 +590,32 @@ function applySchedulePreset(kind) {
 }
 
 // Render SHA-256 App Rules editor
+async function computeExeSha256(idx, inputEl) {
+  const file = inputEl.files && inputEl.files[0];
+  if (!file) return;
+  if (!window.crypto || !window.crypto.subtle) {
+    showToast(tr("pol_sha_unsupported"), "error");
+    return;
+  }
+  try {
+    const buf = await file.arrayBuffer();
+    const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+    const hex = Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (!APP_RULES[idx].name || !APP_RULES[idx].name.trim()) {
+      APP_RULES[idx].name = file.name;
+    }
+    APP_RULES[idx].sha256 = hex;
+    renderAppRules();
+    showToast(`${tr("pol_sha_computed")} ${file.name}`, "success");
+  } catch (err) {
+    showToast(err.message || "Error hashing file", "error");
+  } finally {
+    inputEl.value = "";
+  }
+}
+
 function renderAppRules() {
   const list = document.getElementById("app-rules-list");
   if (!list) return;
@@ -596,8 +627,14 @@ function renderAppRules() {
     <div class="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 items-center">
       <input value="${r.name || ''}" onchange="APP_RULES[${idx}].name=this.value" placeholder="notepad.exe"
              class="md:col-span-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs" />
-      <input value="${r.sha256 || ''}" onchange="APP_RULES[${idx}].sha256=this.value" placeholder="${tr('pol_rule_sha_ph')}"
-             class="md:col-span-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs font-mono" />
+      <div class="md:col-span-4 flex items-center gap-1.5 min-w-0">
+        <input value="${r.sha256 || ''}" onchange="APP_RULES[${idx}].sha256=this.value" placeholder="${tr('pol_rule_sha_ph')}"
+               class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs font-mono" />
+        <label class="shrink-0 cursor-pointer px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200 dark:border-indigo-700 whitespace-nowrap">
+          ${tr('pol_pick_exe')}
+          <input type="file" accept=".exe,.bat,.cmd,.msi" class="hidden" onchange="computeExeSha256(${idx}, this)" />
+        </label>
+      </div>
       <select onchange="APP_RULES[${idx}].action=this.value"
               class="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs">
         <option value="block" ${r.action === 'block' ? 'selected' : ''}>${tr('pol_rule_block')}</option>

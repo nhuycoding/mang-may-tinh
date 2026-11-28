@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+VN_TZ = timezone(timedelta(hours=7))
+
 
 class _LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
@@ -188,7 +190,7 @@ class ScreenTimeEngine:
 
         self.used_sec: float = 0.0
         self.bonus_sec: int = 0
-        self.usage_date: str = self._wall_time().strftime("%Y-%m-%d")
+        self.usage_date: str = self._wall_time().astimezone(VN_TZ).strftime("%Y-%m-%d")
 
         self._last_mono: float = self._monotonic()
         self._last_wall: datetime = self._wall_time()
@@ -235,6 +237,13 @@ class ScreenTimeEngine:
             return self._anchor_server_time + timedelta(seconds=elapsed)
         return self._wall_time()
 
+    def trusted_local_now(self) -> datetime:
+        """Return current trusted Vietnam time (UTC+7)."""
+        dt = self.trusted_now()
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(VN_TZ)
+
     def add_bonus_minutes(self, minutes: int) -> None:
         """Apply `add_15_mins` (or custom) override from parent."""
         self.bonus_sec += max(0, minutes) * 60
@@ -244,7 +253,9 @@ class ScreenTimeEngine:
         self._warned_thresholds.clear()
 
     def is_schedule_allowed(self, policy_payload: dict[str, Any], dt: datetime) -> bool:
-        """Evaluate 7x48 weekly schedule matrix (Mon=0..Sun=6, 48 30-min slots)."""
+        """Evaluate 7x48 weekly schedule matrix (Mon=0..Sun=6, 48 30-min slots in Vietnam time)."""
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(VN_TZ)
         matrix = policy_payload.get("weekly_schedule")
         if not matrix or len(matrix) != 7:
             return True
@@ -300,7 +311,7 @@ class ScreenTimeEngine:
             tamper_reason = f"OS clock jump detected (wall_delta={int(delta_wall)}s vs mono_delta={int(delta_mono)}s)"
             self.tamper_detected_count += 1
 
-        trusted_dt = self.trusted_now()
+        trusted_dt = self.trusted_local_now()
         trusted_date = trusted_dt.strftime("%Y-%m-%d")
         # Only reset daily quota when the TRUSTED clock advances to a strictly newer date (never on rollback!)
         if trusted_date > self.usage_date:

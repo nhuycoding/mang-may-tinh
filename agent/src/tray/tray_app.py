@@ -13,8 +13,43 @@ from __future__ import annotations
 import logging
 import threading
 import tkinter as tk
+from datetime import datetime, timedelta, timezone
 from tkinter import messagebox, scrolledtext, simpledialog
 from typing import Any
+
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def _format_vn_ts(ts_str: str) -> str:
+    if not ts_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return ts_str[:19]
+
+
+_TRAY_ACTION_LABELS: dict[str, tuple[str, str]] = {
+    "policy.update": ("Đã cập nhật quy tắc sử dụng", "Updated family rules"),
+    "command.lock_now": ("Đã gửi lệnh khóa máy ngay", "Sent immediate lock command"),
+    "command.unlock": ("Đã mở khóa máy tính", "Unlocked computer"),
+    "command.add_15_mins": ("Đã cộng thêm +15 phút hôm nay", "Added +15 extra minutes"),
+    "command.wipe_local_data": ("Đã xóa nhật ký cục bộ trên máy", "Cleared local device logs"),
+    "child.data_wipe": ("Đã xóa toàn bộ lịch sử hoạt động", "Wiped all activity history"),
+    "child.create": ("Đã tạo hồ sơ trẻ em", "Created child profile"),
+    "extension.approved": ("Đã đồng ý cho thêm giờ", "Approved extra time request"),
+    "extension.denied": ("Đã từ chối yêu cầu thêm giờ", "Denied extra time request"),
+    "enroll.pairing_code_created": ("Đã tạo mã ghép đôi thiết bị", "Created device pairing code"),
+    "device.revoke": ("Đã thu hồi thiết bị", "Revoked device"),
+}
+
+
+def _human_tray_action(action: str, lang: str) -> str:
+    vi_lbl, en_lbl = _TRAY_ACTION_LABELS.get(action, (action, action))
+    return en_lbl if lang == "en" else vi_lbl
 
 import httpx
 import pystray
@@ -51,6 +86,8 @@ class OGKTrayApp:
         self._last_rem_min: float = 0.0
         self._remaining_text: str = tray_t(self.lang, "connecting")
         self._icon: pystray.Icon | None = None
+        self._popup_lock = threading.Lock()
+        self._active_popups: set[tuple[str, str]] = set()
 
     def _t(self, key: str, **kwargs: object) -> str:
         return tray_t(self.lang, key, **kwargs)
@@ -71,15 +108,25 @@ class OGKTrayApp:
             return r.json()
 
     def _show_popup(self, title: str, message: str, level: str = "info") -> None:
+        key = (title, message)
+        with self._popup_lock:
+            if key in self._active_popups:
+                return
+            self._active_popups.add(key)
+
         def _run() -> None:
-            root = tk.Tk()
-            root.withdraw()
-            root.attributes("-topmost", True)
-            if level in ("warning", "error"):
-                messagebox.showwarning(f"KidGate — {title}", message, parent=root)
-            else:
-                messagebox.showinfo(f"KidGate — {title}", message, parent=root)
-            root.destroy()
+            try:
+                root = tk.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                if level in ("warning", "error"):
+                    messagebox.showwarning(f"KidGate — {title}", message, parent=root)
+                else:
+                    messagebox.showinfo(f"KidGate — {title}", message, parent=root)
+                root.destroy()
+            finally:
+                with self._popup_lock:
+                    self._active_popups.discard(key)
 
         threading.Thread(target=_run, daemon=True).start()
 
@@ -186,8 +233,9 @@ class OGKTrayApp:
             audits = data.get("audit_logs", [])
             if audits:
                 for log in audits[:20]:
+                    act_text = _human_tray_action(str(log.get("action", "")), self.lang)
                     lines.append(
-                        f"  - [{str(log.get('timestamp', ''))[:19]}] {log.get('actor_email')} -> {log.get('action')}"
+                        f"  - [{_format_vn_ts(str(log.get('timestamp', '')))}] {log.get('actor_email')}: {act_text}"
                     )
             else:
                 lines.append(self._t("sec_audit_empty"))

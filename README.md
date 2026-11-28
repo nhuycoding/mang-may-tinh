@@ -18,11 +18,34 @@ Windows 10/11 (x64) screen-time management, application control, and local DNS f
 
 ---
 
-## Clean Windows 10/11 (x64) Setup Guide (< 15 Minutes)
+## Quick Start (1-Click Launcher on Windows 10/11)
+
+> **Prerequisites:** Windows 10/11 (x64) and **Python 3.11+** installed from [python.org](https://www.python.org/downloads/) (with *"Add Python to PATH"* enabled).
+
+1. Double-click **`start_kidgate.bat`** (or right-click → **Run as administrator**).
+2. On first run, the launcher automatically:
+   - Creates `.venv` and installs `server\requirements.txt` + `agent\requirements.txt`
+   - Generates `.env` with random `OGK_MASTER_KEY` and `OGK_POLICY_HMAC_FALLBACK_KEY`
+   - Generates lab TLS 1.2+ certificates (`server/certs/`)
+   - Initializes SQLite WAL database (`ogk_server.db`) and seeds 225+ safe domains + demo accounts
+3. Choose a mode from the menu:
+   - **`[1]` Safe Test / Demo (`--dry-run`)**: Runs full Server + Agent + DNS Proxy + Tray UI with a dismissible simulated lock screen instead of locking Windows.
+   - **`[2]` Production Mode**: Enforces real Windows `LockWorkStation()`.
+   - **`[3]` Server & Dashboard only** / **`[4]` Run automated `pytest` suite**.
+4. When the browser opens **`https://127.0.0.1:8443/login`**, accept the self-signed certificate warning, sign in with `parent@ogk.local` / `ParentPass123!`, go to **Devices & Commands → Generate Pairing Code**, and paste the 8-character code into the launcher.
+5. Press **`Ctrl + C`** in the Agent window when finished so Windows DNS settings are cleanly restored.
+
+---
+
+## Manual Setup Guide (Clean Windows 10/11, < 15 Minutes)
 
 ### Prerequisites
 - Windows 10/11 (x64) with Administrator PowerShell.
 - **Python 3.11+** installed from [python.org](https://www.python.org/downloads/) (with *"Add Python to PATH"* enabled).
+- If PowerShell blocks `.ps1` scripts (`PSSecurityException`), run once per PowerShell session:
+  ```powershell
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+  ```
 
 ### Step 1 — Create Virtual Environment & Install Dependencies (3 min)
 Open PowerShell in the project root:
@@ -72,18 +95,21 @@ Open **`https://127.0.0.1:8443/login`** in a desktop or mobile browser (accept t
 | **Parent 2 (IDOR test)** | `parent2@ogk.local` | `Parent2Pass123!` | `/dashboard` (isolated family) |
 
 ### Step 6 — Enroll & Install KidGate Agent on Windows (5 min)
+> **Important:** In a **new** Administrator PowerShell window, remember to either activate `.venv` (`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; .\.venv\Scripts\Activate.ps1`) or invoke `.\.venv\Scripts\python.exe` directly so you do not accidentally use the global Python interpreter.
+
 1. Sign in as `parent@ogk.local` → **Devices & Commands** → click **Generate Pairing Code** (8 characters, valid 10 minutes).
 2. In an **Administrator PowerShell**, enroll the machine with the pairing code and `server_cert_sha256`:
    ```powershell
-   python -m agent.scripts.enroll --server https://127.0.0.1:8443 --code <8-CHAR-CODE> --pin <SERVER_CERT_SHA256>
+   .\.venv\Scripts\python.exe -m agent.scripts.enroll --server https://127.0.0.1:8443 --code <8-CHAR-CODE> --pin <SERVER_CERT_SHA256>
    ```
 3. Install the `OGKAgent` Windows Service (`LocalSystem`), configure `C:\ProgramData\OGK-Agent` ACLs, configure SCM auto-restart, and register the Tray UI:
    ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
    .\agent\scripts\install_agent.ps1 -PythonExe "$PWD\.venv\Scripts\python.exe" -ConfigureLocalDNS
    ```
 4. Launch the Tray UI for the current session (auto-starts on subsequent logins):
    ```powershell
-   python -m agent.src.tray.tray_app
+   .\.venv\Scripts\python.exe -m agent.src.tray.tray_app
    ```
 
 > **Console Debug Mode & Dry-Run Testing (single-machine development without locking Windows):**

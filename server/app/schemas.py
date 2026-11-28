@@ -229,6 +229,7 @@ class HeartbeatRequest(BaseModel):
     current_policy_version: int = Field(ge=0)
     client_time: datetime
     clock_tamper_detected: bool = False
+    app_friendly_names: dict[str, str] = Field(default_factory=dict)
 
 
 class PendingCommandOut(BaseModel):

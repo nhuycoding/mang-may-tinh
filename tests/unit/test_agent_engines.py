@@ -195,8 +195,17 @@ def test_dns_proxy_blocks_exact_and_subdomains_nxdomain():
 
 
 def test_dns_proxy_enforces_safesearch_google_bing_ddg():
+    from dnslib import A, RR
+
     resolver = OGKDNSResolver()
     resolver.update_policy({"safesearch_enabled": True})
+
+    def _fake_upstream(req: DNSRecord) -> DNSRecord:
+        rep = req.reply()
+        rep.add_answer(RR(req.q.qname, QTYPE.A, rdata=A("216.239.38.120"), ttl=300))
+        return rep
+
+    resolver._forward_upstream = _fake_upstream  # type: ignore[method-assign]
 
     for qhost, expected_target in (
         ("www.google.com", "forcesafesearch.google.com."),
@@ -204,9 +213,9 @@ def test_dns_proxy_enforces_safesearch_google_bing_ddg():
         ("duckduckgo.com", "safe.duckduckgo.com."),
     ):
         reply = resolver.resolve(DNSRecord.question(qhost, "A"))
-        assert len(reply.rr) == 1
         assert reply.rr[0].rtype == QTYPE.CNAME
         assert str(reply.rr[0].rdata) == expected_target
+        assert any(rr.rtype == QTYPE.A and str(rr.rdata) == "216.239.38.120" for rr in reply.rr)
 
 
 def test_app_controller_tracks_foreground_app_sessions():

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 
 from fastapi import APIRouter, Cookie, Depends, Query, Request
@@ -18,8 +20,131 @@ from server.app.models import AuditLog, Child, Device, Policy, TimeExtensionRequ
 from server.app.security import SESSION_COOKIE_NAME, _as_utc, is_child_role
 from server.app.services.policy_service import build_policy_payload, create_default_policy
 
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def format_vn_time(value: datetime | str | None, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
+    """Format a UTC datetime or ISO string in Vietnam time (UTC+7)."""
+    if value is None:
+        return ""
+    dt: datetime | None
+    if isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except Exception:
+            return value
+    else:
+        dt = value
+    dt_utc = _as_utc(dt)
+    if dt_utc is None:
+        return ""
+    return dt_utc.astimezone(VN_TZ).strftime(fmt)
+
+
+_ACTION_LABELS: dict[str, tuple[str, str]] = {
+    "policy.update": ("Cập nhật quy tắc", "Updated family policy"),
+    "command.lock_now": ("Khóa máy ngay", "Locked device"),
+    "command.unlock": ("Mở khóa máy", "Unlocked device"),
+    "command.add_15_mins": ("Cộng thêm giờ", "Added extra time"),
+    "command.wipe_local_data": ("Xóa cache thiết bị", "Wiped local cache"),
+    "child.data_wipe": ("Xóa toàn bộ dữ liệu", "Wiped all child data"),
+    "child.create": ("Thêm hồ sơ trẻ", "Created child profile"),
+    "extension.approved": ("Duyệt xin thêm giờ", "Approved extra time"),
+    "extension.denied": ("Từ chối xin thêm giờ", "Denied extra time"),
+    "enroll.pairing_code_created": ("Tạo mã ghép đôi", "Created pairing code"),
+    "device.revoke": ("Thu hồi thiết bị", "Revoked device"),
+}
+
+
+def human_action(action: str | None, lang: str = "vi") -> str:
+    """Convert raw audit action codes into user-friendly labels."""
+    key = (action or "").strip()
+    if key in _ACTION_LABELS:
+        vi_lbl, en_lbl = _ACTION_LABELS[key]
+        return en_lbl if lang == "en" else vi_lbl
+    return key or "-"
+
+
+def human_audit_summary(action: str | None, new_value_json: str | None, lang: str = "vi") -> str:
+    """Convert raw JSON audit payloads into clear, human-readable explanations."""
+    act = (action or "").strip()
+    data: dict = {}
+    if new_value_json:
+        try:
+            parsed = json.loads(new_value_json)
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {}
+
+    is_en = lang == "en"
+
+    if act == "policy.update":
+        parts: list[str] = []
+        if "weekday_quota_sec" in data or "weekend_quota_sec" in data:
+            wd = round(int(data.get("weekday_quota_sec", 0)) / 60)
+            we = round(int(data.get("weekend_quota_sec", 0)) / 60)
+            parts.append(
+                f"Weekday: {wd}m, Weekend: {we}m" if is_en else f"Ngày thường: {wd} phút, Cuối tuần: {we} phút"
+            )
+        if "safesearch_enabled" in data:
+            ss = bool(data.get("safesearch_enabled"))
+            parts.append(f"SafeSearch: {'ON' if ss else 'OFF'}" if is_en else f"SafeSearch: {'Bật' if ss else 'Tắt'}")
+        app_rules = data.get("app_rules") or []
+        if isinstance(app_rules, list) and app_rules:
+            names = ", ".join(str(r.get("name", "")) for r in app_rules[:4] if isinstance(r, dict) and r.get("name"))
+            if len(app_rules) > 4:
+                names += f" (+{len(app_rules) - 4})"
+            if names:
+                parts.append(f"Apps: {names}" if is_en else f"Ứng dụng: {names}")
+        blocked_doms = data.get("blocked_domains") or []
+        if isinstance(blocked_doms, list) and blocked_doms:
+            dom_str = ", ".join(str(d) for d in blocked_doms[:3])
+            if len(blocked_doms) > 3:
+                dom_str += f" (+{len(blocked_doms) - 3})"
+            parts.append(f"Blocked sites: {dom_str}" if is_en else f"Chặn web: {dom_str}")
+        if parts:
+            return " · ".join(parts)
+        return "Updated screen-time, app, or website rules" if is_en else "Đã cập nhật giới hạn giờ, ứng dụng hoặc trang web"
+
+    if act == "command.lock_now":
+        return "Parent sent an immediate lock command" if is_en else "Phụ huynh đã gửi lệnh khóa máy ngay lập tức"
+    if act == "command.unlock":
+        return "Parent unlocked the computer" if is_en else "Phụ huynh đã gửi lệnh mở khóa máy tính"
+    if act == "command.add_15_mins":
+        mins = int((data.get("payload") or {}).get("minutes", 15)) if isinstance(data.get("payload"), dict) else 15
+        return f"Parent granted +{mins} extra minutes today" if is_en else f"Phụ huynh đã cộng thêm +{mins} phút sử dụng hôm nay"
+    if act == "command.wipe_local_data":
+        return "Sent command to clear cached logs on device" if is_en else "Đã gửi lệnh xóa dữ liệu nhật ký cục bộ trên máy"
+    if act == "child.data_wipe":
+        n_dev = data.get("devices_notified", 0)
+        return (
+            f"Deleted all activity history on server and notified {n_dev} device(s)"
+            if is_en
+            else f"Đã xóa toàn bộ nhật ký hoạt động trên máy chủ và thông báo tới {n_dev} thiết bị"
+        )
+    if act == "child.create":
+        age = data.get("age_group", "")
+        return f"Added new child profile (age group {age})" if is_en else f"Đã tạo hồ sơ trẻ em mới (nhóm tuổi {age})"
+    if act == "extension.approved":
+        mins = data.get("requested_minutes", 15)
+        return f"Approved request for +{mins} extra minutes" if is_en else f"Đã đồng ý yêu cầu xin thêm +{mins} phút"
+    if act == "extension.denied":
+        mins = data.get("requested_minutes", 15)
+        return f"Denied request for +{mins} extra minutes" if is_en else f"Đã từ chối yêu cầu xin thêm {mins} phút"
+    if act == "enroll.pairing_code_created":
+        return "Generated an 8-character pairing code for a new device" if is_en else "Đã tạo mã ghép đôi 8 ký tự cho thiết bị mới"
+    if act == "device.revoke":
+        return "Disconnected and revoked device access" if is_en else "Đã ngắt kết nối và thu hồi quyền truy cập thiết bị"
+
+    return new_value_json or "-"
+
+
 DASHBOARD_DIR = Path(__file__).resolve().parents[3] / "dashboard"
 templates = Jinja2Templates(directory=str(DASHBOARD_DIR / "templates"))
+templates.env.filters["vn_time"] = format_vn_time
+templates.env.filters["human_action"] = human_action
+templates.env.filters["human_audit_summary"] = human_audit_summary
 
 router = APIRouter(tags=["web"])
 

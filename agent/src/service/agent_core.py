@@ -27,7 +27,7 @@ import websockets
 
 from agent.src.config import AgentConfig
 from agent.src.service.app_controller import AppController
-from agent.src.service.dns_proxy import LocalDNSProxyServer
+from agent.src.service.dns_proxy import LocalDNSProxyServer, is_infrastructure_noise_domain
 from agent.src.service.ipc_server import LocalIPCServer
 from agent.src.service.net_client import AgentNetClient, CertificatePinningError, PolicyTamperError
 from agent.src.service.network_dns import (
@@ -91,12 +91,18 @@ class AgentCore:
         # Tray UI notification queue & Anti-Abuse watchdog timestamp
         self._notifications: deque[dict[str, str]] = deque(maxlen=50)
         self._notif_lock = threading.Lock()
+        self._notified_lock_reason: str | None = None
+        self._recent_domain_queries: dict[str, float] = {}
+        self._recent_blocked_domains: dict[str, float] = {}
+        self._domain_dedup_lock = threading.Lock()
         self._last_tray_heartbeat_mono: float = time.monotonic()
         self._tray_failed_reason: str | None = None
         self._self_terminated: bool = False
 
     def push_notification(self, title: str, message: str, level: str = "info") -> None:
         with self._notif_lock:
+            if any(n["title"] == title and n["message"] == message for n in self._notifications):
+                return
             self._notifications.append({"title": title, "message": message, "level": level, "ts": utcnow_iso()})
 
     def _drain_notifications(self) -> list[dict[str, str]]:
@@ -108,6 +114,31 @@ class AgentCore:
     def _on_dns_event(self, event_type: str, sld: str, reason: str) -> None:
         if not self._identity:
             return
+        now_mono = time.monotonic()
+        if event_type == "domain_query":
+            if is_infrastructure_noise_domain(sld):
+                return
+            with self._domain_dedup_lock:
+                last_seen = self._recent_domain_queries.get(sld)
+                if last_seen is not None and (now_mono - last_seen) < 30.0:
+                    return
+                self._recent_domain_queries[sld] = now_mono
+                if len(self._recent_domain_queries) > 500:
+                    cutoff = now_mono - 30.0
+                    self._recent_domain_queries = {
+                        k: v for k, v in self._recent_domain_queries.items() if v >= cutoff
+                    }
+        elif event_type == "blocked_domain":
+            with self._domain_dedup_lock:
+                last_blocked = self._recent_blocked_domains.get(sld)
+                if last_blocked is not None and (now_mono - last_blocked) < 30.0:
+                    return
+                self._recent_blocked_domains[sld] = now_mono
+                if len(self._recent_blocked_domains) > 500:
+                    cutoff = now_mono - 30.0
+                    self._recent_blocked_domains = {
+                        k: v for k, v in self._recent_blocked_domains.items() if v >= cutoff
+                    }
         self.repo.enqueue_event(
             device_id=self._identity["device_id"],
             child_id=self._identity["child_id"],
@@ -203,7 +234,7 @@ class AgentCore:
         with self._policy_lock:
             payload = dict(self._policy_payload)
             pol_ver = self._policy_version
-        is_weekend = self.screentime.trusted_now().weekday() >= 5
+        is_weekend = self.screentime.trusted_local_now().weekday() >= 5
         quota = int(
             payload.get("weekend_quota_sec", 10800)
             if is_weekend
@@ -322,19 +353,32 @@ class AgentCore:
         logger.info("Executing remote command: %s (%s)", cmd_type, cmd_id)
 
         if cmd_type == "lock_now":
+            lock_reason = "Locked remotely by parent."
             self.screentime.force_locked = True
             self.screentime.is_locked = True
+            self._notified_lock_reason = lock_reason
             self.push_notification("Device Locked", "Parent remotely locked this computer.", "warning")
-            self._trigger_workstation_lock("Locked remotely by parent.", force_overlay=True)
+            if self._identity:
+                self.repo.enqueue_event(
+                    device_id=self._identity["device_id"],
+                    child_id=self._identity["child_id"],
+                    event_type="locked",
+                    subject=lock_reason,
+                    duration_sec=int(self.screentime.used_sec),
+                    policy_id=self._policy_id,
+                )
+            self._trigger_workstation_lock(lock_reason, force_overlay=True)
         elif cmd_type == "unlock":
             self.screentime.force_locked = False
             self.screentime.is_locked = False
+            self._notified_lock_reason = None
             with self._dry_run_overlay_lock:
                 self._dry_run_dismissed_condition = None
             self.push_notification("Device Unlocked", "Parent unlocked this computer.", "info")
         elif cmd_type == "add_15_mins":
             mins = int(payload.get("minutes", 15))
             self.screentime.add_bonus_minutes(mins)
+            self._notified_lock_reason = None
             self.push_notification("Extra Time Granted", f"Parent added +{mins} minutes today!", "info")
         elif cmd_type == "wipe_local_data":
             self.db.wipe_all_local_data()
@@ -367,6 +411,7 @@ class AgentCore:
                     current_policy_version=self._policy_version,
                     client_time_iso=utcnow_iso(),
                     clock_tamper_detected=self.screentime.tamper_detected_count > 0,
+                    app_friendly_names=self.app_controller.get_discovered_friendly_names(),
                 )
             )
             self._online = True
@@ -498,19 +543,23 @@ class AgentCore:
                         policy_id=policy_id,
                     )
                 if tick_res.should_lock:
-                    self.push_notification("Workstation Locking", tick_res.lock_reason, "warning")
-                    self.repo.enqueue_event(
-                        device_id=self._identity["device_id"],
-                        child_id=self._identity["child_id"],
-                        event_type="locked",
-                        subject=tick_res.lock_reason[:120],
-                        duration_sec=tick_res.used_sec,
-                        policy_id=policy_id,
-                    )
+                    if self._notified_lock_reason != tick_res.lock_reason:
+                        self._notified_lock_reason = tick_res.lock_reason
+                        self.push_notification("Workstation Locking", tick_res.lock_reason, "warning")
+                        self.repo.enqueue_event(
+                            device_id=self._identity["device_id"],
+                            child_id=self._identity["child_id"],
+                            event_type="locked",
+                            subject=tick_res.lock_reason[:120],
+                            duration_sec=tick_res.used_sec,
+                            policy_id=policy_id,
+                        )
                     self._trigger_workstation_lock(tick_res.lock_reason)
-                elif self.dry_run:
-                    with self._dry_run_overlay_lock:
-                        self._dry_run_dismissed_condition = None
+                else:
+                    self._notified_lock_reason = None
+                    if self.dry_run:
+                        with self._dry_run_overlay_lock:
+                            self._dry_run_dismissed_condition = None
 
                 # Persist usage every 5 seconds or immediately on lock state change
                 state_changed = tick_res.is_locked != prev_locked
