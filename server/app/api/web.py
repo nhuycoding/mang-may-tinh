@@ -69,6 +69,7 @@ _ACTION_LABELS: dict[str, tuple[str, str]] = {
     "task.create": ("Giao nhiệm vụ thưởng", "Assigned reward task"),
     "task.approved": ("Duyệt nhiệm vụ thưởng", "Approved reward task"),
     "task.rejected": ("Từ chối nhiệm vụ", "Rejected reward task"),
+    "task.delete": ("Xóa / hủy nhiệm vụ", "Deleted / cancelled reward task"),
     "agent.uninstall_authorized": ("Xác thực gỡ Agent", "Authorized uninstall"),
     "auth.totp_enabled": ("Bật bảo mật 2 lớp", "Enabled 2FA (TOTP)"),
     "auth.totp_disabled": ("Tắt bảo mật 2 lớp", "Disabled 2FA (TOTP)"),

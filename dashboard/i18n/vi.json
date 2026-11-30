@@ -109,6 +109,8 @@
   "task_empty": "Chưa có nhiệm vụ nào.",
   "task_approve": "Duyệt thưởng",
   "task_reject": "Từ chối",
+  "task_delete": "Xóa",
+  "task_cancel": "Hủy nhiệm vụ",
   "task_child_title": "Nhiệm vụ thưởng giờ của em",
   "task_child_desc": "Hoàn thành nhiệm vụ để được phụ huynh cộng thêm thời gian sử dụng.",
   "task_child_done_btn": "Em đã làm xong!",

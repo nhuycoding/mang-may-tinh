@@ -49,6 +49,7 @@ _TRAY_ACTION_LABELS: dict[str, tuple[str, str]] = {
     "task.create": ("Đã giao nhiệm vụ thưởng giờ", "Assigned reward task"),
     "task.approved": ("Đã duyệt nhiệm vụ thưởng giờ", "Approved reward task"),
     "task.rejected": ("Đã từ chối nhiệm vụ", "Rejected reward task"),
+    "task.delete": ("Đã xóa / hủy nhiệm vụ", "Deleted / cancelled reward task"),
     "agent.uninstall_authorized": ("Đã xác thực gỡ cài đặt Agent", "Authorized Agent uninstall"),
     "auth.totp_enabled": ("Đã bật bảo mật 2 lớp", "Enabled 2FA"),
     "auth.totp_disabled": ("Đã tắt bảo mật 2 lớp", "Disabled 2FA"),

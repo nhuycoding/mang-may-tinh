@@ -557,3 +557,34 @@ async def decide_reward_task(
     )
     db.commit()
     return {"id": task.id, "status": task.status, "reward_minutes": task.reward_minutes}
+
+
+@router.delete("/tasks/{task_id}")
+def delete_reward_task(
+    task_id: int,
+    request: Request,
+    user: User = Depends(require_roles(["parent", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Parent deletes a finished task (cleanup) or cancels an unfinished task."""
+    task = db.get(RewardTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
+    child = get_owned_child_or_404(db, user, task.child_id)
+    prev_status = task.status
+    title = task.title
+    reward_minutes = task.reward_minutes
+    db.delete(task)
+    record_audit_log(
+        db,
+        parent_id=child.parent_id,
+        child_id=child.id,
+        actor=user,
+        action="task.delete",
+        resource_type="reward_task",
+        resource_id=str(task_id),
+        source_ip=get_client_ip(request),
+        old_value={"title": title, "reward_minutes": reward_minutes, "status": prev_status},
+    )
+    db.commit()
+    return {"id": task_id, "deleted": True}

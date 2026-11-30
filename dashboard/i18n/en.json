@@ -109,6 +109,8 @@
   "task_empty": "No reward tasks yet.",
   "task_approve": "Approve",
   "task_reject": "Reject",
+  "task_delete": "Delete",
+  "task_cancel": "Cancel Task",
   "task_child_title": "My Reward Tasks",
   "task_child_desc": "Complete tasks to earn extra screen time from your parent.",
   "task_child_done_btn": "Mark Done!",

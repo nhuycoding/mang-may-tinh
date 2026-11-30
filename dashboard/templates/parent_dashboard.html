@@ -179,8 +179,8 @@
               {{ t['task_status_' + tk.status] | default(tk.status) }}
             </span>
           </div>
-          {% if tk.status in ('pending', 'completed_by_child') %}
           <div class="flex items-center gap-2 shrink-0">
+            {% if tk.status in ('pending', 'completed_by_child') %}
             <button onclick="decideRewardTask({{ tk.id }}, 'approved')"
                     class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
               {{ t.task_approve }}
@@ -189,8 +189,17 @@
                     class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
               {{ t.task_reject }}
             </button>
+            <button onclick="deleteRewardTask({{ tk.id }})"
+                    class="px-3 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+              {{ t.task_cancel }}
+            </button>
+            {% else %}
+            <button onclick="deleteRewardTask({{ tk.id }})"
+                    class="px-3 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+              {{ t.task_delete }}
+            </button>
+            {% endif %}
           </div>
-          {% endif %}
         </div>
         {% else %}
         <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.task_empty }}</p>
@@ -1007,6 +1016,17 @@ async function decideRewardTask(taskId, decision) {
     await apiFetch(`/commands/tasks/${taskId}/decide`, {
       method: "POST",
       body: JSON.stringify({ decision }),
+    });
+    window.location.reload();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function deleteRewardTask(taskId) {
+  try {
+    await apiFetch(`/commands/tasks/${taskId}`, {
+      method: "DELETE",
     });
     window.location.reload();
   } catch (err) {
