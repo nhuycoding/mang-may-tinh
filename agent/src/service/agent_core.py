@@ -707,6 +707,7 @@ class AgentCore:
 
         last_hb_mono = time.monotonic()
         last_dns_guard_mono = time.monotonic()
+        last_group_tick_mono = time.monotonic()
         self._last_tray_heartbeat_mono = time.monotonic()
 
         # Main enforcement loop (1.5s tick for real-time app tracking & SHA-256 blocking + 60s heartbeat)
@@ -764,19 +765,25 @@ class AgentCore:
                     policy_id=self._policy_id,
                 )
 
-            self._enforce_app_rules_once()
-
-            # Advance independent per-group app budgets (F1 NEN CO)
+            # Advance independent per-group app budgets using real elapsed time (F1 NEN CO)
+            group_delta = max(0.0, now_mono - last_group_tick_mono)
+            last_group_tick_mono = now_mono
             with self._policy_lock:
                 payload_grp = dict(self._policy_payload)
+            running_groups = self.app_controller.find_active_budgeted_groups(
+                payload_grp.get("app_group_budgets") or []
+            )
             self.screentime.tick_app_groups(
                 payload_grp,
                 self.app_controller._active_app,
-                1.5,
+                group_delta,
                 self.app_controller._active_app_sha256,
+                running_groups=running_groups,
             )
             if self.screentime.group_used_sec:
                 self.repo.save_app_group_usage(self.screentime.usage_date, self.screentime.group_used_sec)
+
+            self._enforce_app_rules_once()
 
             # 60s Heartbeat & Offline Batch Sync
             if (now_mono - last_hb_mono) >= self.config.heartbeat_interval_sec:

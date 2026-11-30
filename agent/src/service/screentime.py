@@ -493,6 +493,7 @@ class ScreenTimeEngine:
         active_app: str | None,
         delta_sec: float,
         active_sha256: str = "",
+        running_groups: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         """F1 (NEN CO): Advance independent per-group counters (matching name OR SHA-256) and return block rules."""
         groups = policy_payload.get("app_group_budgets") or []
@@ -509,7 +510,11 @@ class ScreenTimeEngine:
             limit_sec = int(grp.get("daily_limit_sec", 0))
             if not gname or (not apps and not hashes):
                 continue
-            matched = (active_lower and active_lower in apps) or (sha_lower and sha_lower in hashes)
+            matched = (
+                (running_groups is not None and gname in running_groups)
+                or (active_lower and active_lower in apps)
+                or (sha_lower and sha_lower in hashes)
+            )
             if matched:
                 self.group_used_sec[gname] = self.group_used_sec.get(gname, 0.0) + max(0.0, delta_sec)
             if limit_sec > 0 and self.group_used_sec.get(gname, 0.0) >= limit_sec:
