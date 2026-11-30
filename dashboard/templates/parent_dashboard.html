@@ -341,7 +341,7 @@
               <input type="checkbox" name="blocked_categories" value="{{ cat }}"
                      {% if cat in policy_payload.blocked_categories %}checked{% endif %}
                      class="rounded text-indigo-600" />
-              <span>{{ cat }}</span>
+              <span>{{ t.get('cat_' + cat, cat.replace('_', ' ').title()) }}</span>
             </label>
             {% endfor %}
           </div>
