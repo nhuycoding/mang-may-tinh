@@ -270,7 +270,6 @@ class AgentCore:
             res = self.net.submit_extension_request(
                 self._identity["access_token"], requested_minutes=requested_minutes, reason=reason
             )
-            self.push_notification("Request Sent", f"Asked parent for +{requested_minutes} minutes.", "info")
             return {"status": "sent", "request": res}
         except Exception as exc:
             self.repo.enqueue_event(
