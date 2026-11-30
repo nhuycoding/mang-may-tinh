@@ -177,6 +177,186 @@ class OGKTrayApp:
 
         threading.Thread(target=_run, daemon=True).start()
 
+    def _open_tasks_window(self, _icon=None, _item=None) -> None:
+        """Open Reward Tasks window so the child can click 'Em đã làm xong!' directly from Tray UI."""
+        def _run() -> None:
+            try:
+                data = self._ipc_get("/ipc/tasks")
+            except Exception as exc:
+                self._show_popup(self._t("err_title"), self._t("tasks_done_err_msg", err=exc), "warning")
+                return
+
+            if not data.get("online", True):
+                self._show_popup(self._t("offline_title"), self._t("tasks_offline"), "warning")
+                return
+
+            tasks = data.get("tasks", [])
+            win = tk.Tk()
+            win.title(self._t("tasks_win_title"))
+            win.geometry("560x440")
+            win.configure(bg="#f8fafc")
+
+            tk.Label(
+                win,
+                text=self._t("tasks_win_header"),
+                font=("Segoe UI", 13, "bold"),
+                bg="#f8fafc",
+                fg="#0f172a",
+                pady=8,
+            ).pack(fill=tk.X)
+
+            tk.Label(
+                win,
+                text=self._t("tasks_win_sub"),
+                font=("Segoe UI", 9),
+                bg="#f8fafc",
+                fg="#475569",
+                wraplength=520,
+            ).pack(fill=tk.X, padx=12, pady=(0, 8))
+
+            canvas = tk.Canvas(win, bg="#f8fafc", highlightthickness=0)
+            scrollbar = tk.Scrollbar(win, orient="vertical", command=canvas.yview)
+            list_frame = tk.Frame(canvas, bg="#f8fafc")
+            list_frame.bind(
+                "<Configure>",
+                lambda _e: canvas.configure(scrollregion=canvas.bbox("all")),
+            )
+            canvas.create_window((0, 0), window=list_frame, anchor="nw", width=520)
+            canvas.configure(yscrollcommand=scrollbar.set)
+            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(12, 0), pady=8)
+            scrollbar.pack(side=tk.RIGHT, fill=tk.Y, pady=8, padx=(0, 6))
+
+            if not tasks:
+                tk.Label(
+                    list_frame,
+                    text=self._t("tasks_empty"),
+                    font=("Segoe UI", 10),
+                    bg="#f8fafc",
+                    fg="#64748b",
+                    pady=24,
+                ).pack(fill=tk.X)
+            else:
+                for task in tasks:
+                    tid = int(task.get("id", 0))
+                    title = str(task.get("title", ""))
+                    mins = int(task.get("reward_minutes", 15))
+                    status = str(task.get("status", "pending"))
+
+                    card = tk.Frame(
+                        list_frame,
+                        bg="#ffffff",
+                        highlightbackground="#e2e8f0",
+                        highlightthickness=1,
+                        padx=12,
+                        pady=10,
+                    )
+                    card.pack(fill=tk.X, pady=4, padx=4)
+
+                    info = tk.Frame(card, bg="#ffffff")
+                    info.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+                    tk.Label(
+                        info,
+                        text=f"{title} (+{mins} {self._t('unit_min')})",
+                        font=("Segoe UI", 10, "bold"),
+                        bg="#ffffff",
+                        fg="#0f172a",
+                        anchor="w",
+                        justify="left",
+                        wraplength=330,
+                    ).pack(fill=tk.X)
+
+                    status_key = f"tasks_status_{status}"
+                    status_lbl_text = self._t(status_key, mins=mins)
+                    status_color = {
+                        "pending": "#b45309",
+                        "completed_by_child": "#2563eb",
+                        "approved": "#15803d",
+                        "rejected": "#b91c1c",
+                    }.get(status, "#475569")
+                    status_lbl = tk.Label(
+                        info,
+                        text=status_lbl_text,
+                        font=("Segoe UI", 9),
+                        bg="#ffffff",
+                        fg=status_color,
+                        anchor="w",
+                    )
+                    status_lbl.pack(fill=tk.X, pady=(2, 0))
+
+                    if status == "pending":
+                        btn_ref: dict[str, tk.Button] = {}
+
+                        def _on_done(
+                            task_id: int = tid,
+                            reward_m: int = mins,
+                            lbl: tk.Label = status_lbl,
+                            ref: dict[str, tk.Button] = btn_ref,
+                        ) -> None:
+                            btn = ref.get("btn")
+                            if btn:
+                                btn.configure(state=tk.DISABLED)
+
+                            def _submit() -> None:
+                                try:
+                                    res = self._ipc_post("/ipc/tasks/complete", {"task_id": task_id})
+                                    if res.get("status") == "ok":
+                                        win.after(
+                                            0,
+                                            lambda: (
+                                                lbl.configure(
+                                                    text=self._t("tasks_status_completed_by_child"),
+                                                    fg="#2563eb",
+                                                ),
+                                                btn.pack_forget() if btn else None,
+                                            ),
+                                        )
+                                        self._show_popup(
+                                            self._t("tasks_done_ok_title"),
+                                            self._t("tasks_done_ok_msg", mins=reward_m),
+                                            "info",
+                                        )
+                                    else:
+                                        err_detail = res.get("detail", "Unknown error")
+                                        if btn:
+                                            win.after(0, lambda: btn.configure(state=tk.NORMAL))
+                                        self._show_popup(
+                                            self._t("err_title"),
+                                            self._t("tasks_done_err_msg", err=err_detail),
+                                            "error",
+                                        )
+                                except Exception as exc:
+                                    if btn:
+                                        win.after(0, lambda: btn.configure(state=tk.NORMAL))
+                                    self._show_popup(
+                                        self._t("err_title"),
+                                        self._t("tasks_done_err_msg", err=exc),
+                                        "error",
+                                    )
+
+                            threading.Thread(target=_submit, daemon=True).start()
+
+                        done_btn = tk.Button(
+                            card,
+                            text=self._t("tasks_done_btn"),
+                            command=_on_done,
+                            bg="#16a34a",
+                            fg="#ffffff",
+                            activebackground="#15803d",
+                            activeforeground="#ffffff",
+                            font=("Segoe UI", 9, "bold"),
+                            relief=tk.FLAT,
+                            padx=10,
+                            pady=5,
+                            cursor="hand2",
+                        )
+                        btn_ref["btn"] = done_btn
+                        done_btn.pack(side=tk.RIGHT, padx=(8, 0))
+
+            win.mainloop()
+
+        threading.Thread(target=_run, daemon=True).start()
+
     def _open_transparency_window(self, _icon=None, _item=None) -> None:
         """Open 'What I used today' + read-only Audit Log window in the chosen language."""
         def _run() -> None:
@@ -300,6 +480,7 @@ class OGKTrayApp:
                 pystray.MenuItem(lambda _item: self._remaining_text, None, enabled=False),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_today"), self._open_transparency_window),
+                pystray.MenuItem(lambda _item: self._t("menu_tasks"), self._open_tasks_window),
                 pystray.MenuItem(lambda _item: self._t("menu_request_time"), self._open_request_time_dialog),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_language"), self._toggle_language),

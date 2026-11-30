@@ -23,6 +23,8 @@ class LocalIPCServer:
         on_request_time_fn: Callable[[int, str], dict[str, Any]],
         on_tray_heartbeat_fn: Callable[[], None],
         on_tray_failed_fn: Callable[[str], None],
+        get_tasks_fn: Callable[[], dict[str, Any]] | None = None,
+        on_complete_task_fn: Callable[[int], dict[str, Any]] | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -32,6 +34,8 @@ class LocalIPCServer:
         self._on_request_time = on_request_time_fn
         self._on_tray_heartbeat = on_tray_heartbeat_fn
         self._on_tray_failed = on_tray_failed_fn
+        self._get_tasks = get_tasks_fn or (lambda: {"tasks": []})
+        self._on_complete_task = on_complete_task_fn or (lambda _tid: {"status": "unsupported"})
 
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -72,6 +76,8 @@ class LocalIPCServer:
                     self._send_json(200, parent._get_status())
                 elif self.path == "/ipc/today":
                     self._send_json(200, parent._get_today())
+                elif self.path == "/ipc/tasks":
+                    self._send_json(200, parent._get_tasks())
                 else:
                     self._send_json(404, {"detail": "Not found"})
 
@@ -90,6 +96,11 @@ class LocalIPCServer:
                     minutes = int(body.get("requested_minutes", 15))
                     reason = str(body.get("reason", ""))
                     res = parent._on_request_time(minutes, reason)
+                    self._send_json(200, res)
+                elif self.path == "/ipc/tasks/complete":
+                    body = self._read_json()
+                    task_id = int(body.get("task_id", 0))
+                    res = parent._on_complete_task(task_id)
                     self._send_json(200, res)
                 else:
                     self._send_json(404, {"detail": "Not found"})

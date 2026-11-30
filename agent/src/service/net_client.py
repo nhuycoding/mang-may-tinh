@@ -214,3 +214,21 @@ class AgentNetClient:
             )
             resp.raise_for_status()
             return resp.json().get("items", [])
+
+    def fetch_reward_tasks(self, access_token: str) -> list[dict[str, Any]]:
+        with self._build_client() as client:
+            resp = client.get(
+                "/commands/agent/tasks",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    def complete_reward_task(self, access_token: str, task_id: int) -> dict[str, Any]:
+        with self._build_client() as client:
+            resp = client.post(
+                f"/commands/agent/tasks/{task_id}/complete",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            resp.raise_for_status()
+            return resp.json()

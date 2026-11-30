@@ -415,6 +415,51 @@ def create_reward_task(
     }
 
 
+@router.get("/agent/tasks")
+def list_reward_tasks_for_agent(
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Device-authenticated endpoint returning reward tasks for this device's child."""
+    tasks = (
+        db.execute(
+            select(RewardTask)
+            .where(RewardTask.child_id == device.child_id)
+            .order_by(RewardTask.created_at.desc())
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "id": t.id,
+            "title": t.title,
+            "reward_minutes": t.reward_minutes,
+            "status": t.status,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+        }
+        for t in tasks
+    ]
+
+
+@router.post("/agent/tasks/{task_id}/complete")
+def mark_task_completed_by_agent(
+    task_id: int,
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Child marks a reward task as completed directly from the Windows Tray UI."""
+    task = db.get(RewardTask, task_id)
+    if task is None or task.child_id != device.child_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
+    if task.status != "pending":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task is not pending.")
+    task.status = "completed_by_child"
+    task.completed_at = utcnow()
+    db.commit()
+    return {"id": task.id, "status": task.status}
+
+
 @router.post("/tasks/{task_id}/complete")
 def mark_task_completed_by_child(
     task_id: int,

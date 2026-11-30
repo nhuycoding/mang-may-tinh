@@ -298,6 +298,24 @@ class AgentCore:
             )
             return {"status": "queued_offline", "detail": str(exc)}
 
+    def _ipc_get_tasks(self) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"tasks": [], "online": False}
+        try:
+            tasks = self.net.fetch_reward_tasks(self._identity["access_token"])
+            return {"tasks": tasks, "online": True}
+        except Exception as exc:
+            return {"tasks": [], "online": False, "detail": str(exc)}
+
+    def _ipc_complete_task(self, task_id: int) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"status": "not_enrolled"}
+        try:
+            res = self.net.complete_reward_task(self._identity["access_token"], task_id)
+            return {"status": "ok", "task": res}
+        except Exception as exc:
+            return {"status": "error", "detail": str(exc)}
+
     def _ipc_tray_heartbeat(self) -> None:
         self._last_tray_heartbeat_mono = time.monotonic()
 
@@ -669,6 +687,8 @@ class AgentCore:
             on_request_time_fn=self._ipc_request_time,
             on_tray_heartbeat_fn=self._ipc_tray_heartbeat,
             on_tray_failed_fn=self._ipc_tray_failed,
+            get_tasks_fn=self._ipc_get_tasks,
+            on_complete_task_fn=self._ipc_complete_task,
         )
         self.ipc_server.start()
 
