@@ -177,14 +177,26 @@ def translate_notification(lang: str, title: str, message: str) -> tuple[str, st
 
     m = re.match(r"^(.+?) was closed \((.+?)\) \[matched by .+?\]\.$", message)
     if m:
-        return vi_title, f"Ứng dụng {m.group(1)} đã bị đóng ({m.group(2)})."
+        app_name, raw_reason = m.group(1), m.group(2)
+        gm = re.match(r"^Group '(.+?)' daily budget \((\d+)m\) reached\.$", raw_reason)
+        if gm:
+            return (
+                vi_title,
+                f"Ứng dụng {app_name} đã bị đóng vì nhóm '{gm.group(1)}' đã dùng hết {gm.group(2)} phút cho phép hôm nay.",
+            )
+        if re.match(r"^Application '.+?' is blocked by family policy\.$", raw_reason):
+            return vi_title, f"Ứng dụng {app_name} đã bị đóng vì nằm trong danh sách ứng dụng bị phụ huynh chặn."
+        return vi_title, f"Ứng dụng {app_name} đã bị đóng theo quy tắc bảo vệ của gia đình."
 
     m = re.match(r"^Offline policy expired \(> (\d+) days offline, fail_closed\)\.$", message)
     if m:
-        return vi_title, f"Chính sách ngoại tuyến đã hết hạn (mất mạng quá {m.group(1)} ngày)."
+        return vi_title, f"Thiết bị đã mất kết nối mạng quá {m.group(1)} ngày nên tạm thời bị khóa để đảm bảo an toàn."
 
     m = re.match(r"^Manual DNS change detected on (.+?)\. Reverted to KidGate safe DNS\.$", message)
     if m:
-        return vi_title, f"Phát hiện đổi DNS thủ công trên {m.group(1)}. Đã tự động đưa về DNS an toàn KidGate."
+        return (
+            vi_title,
+            f"Phát hiện cài đặt mạng bị thay đổi trên {m.group(1)}. Đã tự động khôi phục chế độ bảo vệ an toàn của KidGate.",
+        )
 
     return vi_title, message
