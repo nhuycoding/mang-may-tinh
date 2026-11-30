@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from server.app.config import get_settings
 from server.app.crypto import canonical_json, sign_policy_payload
 from server.app.models import (
+    AppGroupBudget,
     DomainCategory,
     Policy,
     PolicyExtras,
@@ -42,6 +43,7 @@ def build_policy_payload(policy: Policy, db: Session | None = None) -> dict[str,
     category_blocked_domains: list[str] = []
     eye_break_enabled = True
     parent_pause_until_iso: str | None = None
+    app_group_budgets: list[dict[str, Any]] = []
     if db is not None:
         if blocked_categories:
             rows = db.execute(
@@ -57,6 +59,27 @@ def build_policy_payload(policy: Policy, db: Session | None = None) -> dict[str,
                     dt = dt.replace(tzinfo=timezone.utc)
                 if dt > utcnow():
                     parent_pause_until_iso = dt.isoformat()
+        budget_rows = (
+            db.execute(
+                select(AppGroupBudget)
+                .where(AppGroupBudget.child_id == policy.child_id)
+                .order_by(AppGroupBudget.id.asc())
+            )
+            .scalars()
+            .all()
+        )
+        for br in budget_rows:
+            try:
+                apps_list = [str(a).strip().lower() for a in json.loads(br.apps_json) if str(a).strip()]
+            except Exception:
+                apps_list = []
+            app_group_budgets.append(
+                {
+                    "name": br.group_name,
+                    "apps": apps_list,
+                    "daily_limit_sec": int(br.daily_limit_sec),
+                }
+            )
 
     return {
         "policy_id": policy.id,
@@ -77,6 +100,7 @@ def build_policy_payload(policy: Policy, db: Session | None = None) -> dict[str,
         "allowed_domains": allowed_domains,
         "blocked_domains": blocked_domains,
         "app_rules": app_rules,
+        "app_group_budgets": app_group_budgets,
     }
 
 

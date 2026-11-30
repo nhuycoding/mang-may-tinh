@@ -336,3 +336,27 @@ def test_screentime_eye_break_20_20_20_and_parent_pause():
     assert res_paused.is_parent_paused is True
     assert res_paused.should_lock is False
     assert eng.used_sec == prev_used
+
+
+def test_screentime_app_group_budgets_independent_counters():
+    eng = ScreenTimeEngine(
+        monotonic_fn=lambda: 100.0,
+        wall_time_fn=lambda: datetime(2026, 11, 19, 10, 0, 0, tzinfo=timezone.utc),
+        idle_sec_fn=lambda: 0.0,
+        locked_fn=lambda: False,
+    )
+    pol = _base_policy(
+        app_group_budgets=[
+            {"name": "Study", "apps": ["code.exe", "winword.exe"], "daily_limit_sec": 0},
+            {"name": "Games", "apps": ["game.exe"], "daily_limit_sec": 2700},
+        ]
+    )
+    # 3000s of Study -> unlimited (never blocks)
+    assert eng.tick_app_groups(pol, "code.exe", 3000.0) == []
+    assert eng.group_used_sec["Study"] == 3000.0
+    assert eng.group_used_sec.get("Games", 0.0) == 0.0
+
+    # 2700s (45m) of Games -> exhausts Games group ONLY, leaving Study unblocked
+    rules = eng.tick_app_groups(pol, "game.exe", 2700.0)
+    assert len(rules) == 1
+    assert rules[0]["name"] == "game.exe" and rules[0]["action"] == "block"

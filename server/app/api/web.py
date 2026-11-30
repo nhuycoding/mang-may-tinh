@@ -16,7 +16,18 @@ from server.app.api.reports import get_child_report_summary, get_today_child_tra
 from server.app.crypto import decrypt_field, hash_token
 from server.app.database import get_db
 from server.app.i18n import load_translations, resolve_language
-from server.app.models import AuditLog, Child, Device, Policy, TimeExtensionRequest, User, WebSession, utcnow
+from server.app.models import (
+    AuditLog,
+    Child,
+    Device,
+    Policy,
+    RewardTask,
+    TimeExtensionRequest,
+    User,
+    UserTotp,
+    WebSession,
+    utcnow,
+)
 from server.app.security import SESSION_COOKIE_NAME, _as_utc, is_child_role
 from server.app.services.policy_service import build_policy_payload, create_default_policy
 
@@ -55,6 +66,12 @@ _ACTION_LABELS: dict[str, tuple[str, str]] = {
     "extension.denied": ("Từ chối xin thêm giờ", "Denied extra time"),
     "enroll.pairing_code_created": ("Tạo mã ghép đôi", "Created pairing code"),
     "device.revoke": ("Thu hồi thiết bị", "Revoked device"),
+    "task.create": ("Giao nhiệm vụ thưởng", "Assigned reward task"),
+    "task.approved": ("Duyệt nhiệm vụ thưởng", "Approved reward task"),
+    "task.rejected": ("Từ chối nhiệm vụ", "Rejected reward task"),
+    "agent.uninstall_authorized": ("Xác thực gỡ Agent", "Authorized uninstall"),
+    "auth.totp_enabled": ("Bật bảo mật 2 lớp", "Enabled 2FA (TOTP)"),
+    "auth.totp_disabled": ("Tắt bảo mật 2 lớp", "Disabled 2FA (TOTP)"),
 }
 
 
@@ -148,6 +165,23 @@ def human_audit_summary(action: str | None, new_value_json: str | None, lang: st
         return "Generated an 8-character pairing code for a new device" if is_en else "Đã tạo mã ghép đôi 8 ký tự cho thiết bị mới"
     if act == "device.revoke":
         return "Disconnected and revoked device access" if is_en else "Đã ngắt kết nối và thu hồi quyền truy cập thiết bị"
+    if act == "task.create":
+        title = data.get("title", "")
+        mins = data.get("reward_minutes", 15)
+        return f"Assigned task '{title}' (+{mins}m)" if is_en else f"Đã giao nhiệm vụ '{title}' (+{mins} phút)"
+    if act == "task.approved":
+        title = data.get("title", "")
+        mins = data.get("reward_minutes", 15)
+        return f"Approved task '{title}' (+{mins}m granted)" if is_en else f"Đã duyệt nhiệm vụ '{title}' (thưởng +{mins} phút)"
+    if act == "task.rejected":
+        title = data.get("title", "")
+        return f"Rejected task '{title}'" if is_en else f"Đã từ chối nhiệm vụ '{title}'"
+    if act == "agent.uninstall_authorized":
+        return "Parent password verified for safe Agent uninstall" if is_en else "Phụ huynh đã xác thực mật khẩu để gỡ cài đặt Agent"
+    if act == "auth.totp_enabled":
+        return "Enabled Two-Factor Authentication (TOTP)" if is_en else "Đã bật xác thực 2 lớp (TOTP)"
+    if act == "auth.totp_disabled":
+        return "Disabled Two-Factor Authentication (TOTP)" if is_en else "Đã tắt xác thực 2 lớp (TOTP)"
 
     return new_value_json or "-"
 
@@ -245,6 +279,7 @@ def parent_dashboard_page(
             selected_child_obj = raw_children[0]
 
     lang = resolve_language(request)
+    totp_row = db.get(UserTotp, user.id)
     context: dict = {
         "user": user,
         "csrf_token": ws.csrf_token,
@@ -257,6 +292,8 @@ def parent_dashboard_page(
         "policy": None,
         "policy_payload": None,
         "extensions": [],
+        "reward_tasks": [],
+        "totp_enabled": bool(totp_row is not None and totp_row.enabled),
         "audit_logs": [],
     }
 
@@ -293,6 +330,16 @@ def parent_dashboard_page(
                 select(TimeExtensionRequest)
                 .where(TimeExtensionRequest.child_id == selected_child_obj.id)
                 .order_by(TimeExtensionRequest.created_at.desc())
+                .limit(20)
+            )
+            .scalars()
+            .all()
+        )
+        context["reward_tasks"] = (
+            db.execute(
+                select(RewardTask)
+                .where(RewardTask.child_id == selected_child_obj.id)
+                .order_by(RewardTask.created_at.desc())
                 .limit(20)
             )
             .scalars()
@@ -393,6 +440,16 @@ def child_transparency_page(
         return HTMLResponse("No child profile linked to this account.", status_code=404)
 
     today = get_today_child_transparency(child.id, user=user, db=db)
+    reward_tasks = (
+        db.execute(
+            select(RewardTask)
+            .where(RewardTask.child_id == child.id)
+            .order_by(RewardTask.created_at.desc())
+            .limit(20)
+        )
+        .scalars()
+        .all()
+    )
     audit_logs = (
         db.execute(
             select(AuditLog)
@@ -416,6 +473,7 @@ def child_transparency_page(
             "child_name": decrypt_field(child.name_encrypted),
             "all_children": all_children_view,
             "today": today,
+            "reward_tasks": reward_tasks,
             "audit_logs": audit_logs,
         },
     )

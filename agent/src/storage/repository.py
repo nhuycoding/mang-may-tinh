@@ -305,6 +305,29 @@ class AgentRepository:
             )
             conn.commit()
 
+    def get_app_group_usage(self, usage_date: str) -> dict[str, int]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT group_name, used_sec FROM app_group_usage WHERE usage_date = ?",
+                (usage_date,),
+            ).fetchall()
+        return {str(r["group_name"]): int(r["used_sec"]) for r in rows}
+
+    def save_app_group_usage(self, usage_date: str, group_used: dict[str, float]) -> None:
+        if not group_used:
+            return
+        with self.db.connect() as conn:
+            for gname, sec in group_used.items():
+                conn.execute(
+                    """
+                    INSERT INTO app_group_usage (usage_date, group_name, used_sec)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(usage_date, group_name) DO UPDATE SET used_sec=excluded.used_sec
+                    """,
+                    (usage_date, gname, int(sec)),
+                )
+            conn.commit()
+
     # ------------------------------------------------------------------
     # Audit Log Cache (for Tray UI Transparency Screen)
     # ------------------------------------------------------------------

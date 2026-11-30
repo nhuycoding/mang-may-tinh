@@ -6,12 +6,12 @@ import json
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from server.app.crypto import decrypt_field
 from server.app.database import get_db
-from server.app.models import Device, DomainCategory, Policy, User, utcnow
+from server.app.models import AppGroupBudget, Device, DomainCategory, Policy, User, utcnow
 from server.app.schemas import PaginatedResponse, PolicyUpdateRequest, SignedPolicyResponse
 from server.app.security import (
     get_client_ip,
@@ -190,6 +190,20 @@ async def update_child_policy(
         policy.app_rules_json = json.dumps(
             [rule.model_dump() for rule in body.app_rules], separators=(",", ":")
         )
+    if body.app_group_budgets is not None:
+        db.execute(delete(AppGroupBudget).where(AppGroupBudget.child_id == child.id))
+        for grp in body.app_group_budgets:
+            clean_apps = sorted({a.strip().lower() for a in grp.apps if a.strip()})
+            if not grp.name.strip() or not clean_apps:
+                continue
+            db.add(
+                AppGroupBudget(
+                    child_id=child.id,
+                    group_name=grp.name.strip(),
+                    apps_json=json.dumps(clean_apps, separators=(",", ":")),
+                    daily_limit_sec=int(grp.daily_limit_sec),
+                )
+            )
 
     policy.policy_version += 1
     sign_and_persist_policy(policy, db)

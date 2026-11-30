@@ -11,7 +11,18 @@ from sqlalchemy.orm import Session
 
 from datetime import timezone
 from server.app.database import SessionLocal, get_db
-from server.app.models import Child, Command, Device, Event, Policy, PolicyExtras, TimeExtensionRequest, User, utcnow
+from server.app.models import (
+    Child,
+    Command,
+    Device,
+    Event,
+    Policy,
+    PolicyExtras,
+    RewardTask,
+    TimeExtensionRequest,
+    User,
+    utcnow,
+)
 from server.app.schemas import (
     CommandAckRequest,
     CommandCreateRequest,
@@ -19,12 +30,14 @@ from server.app.schemas import (
     ExtensionDecisionRequest,
     ExtensionRequestOut,
     PaginatedResponse,
+    RewardTaskCreateRequest,
 )
 from server.app.security import (
     authenticate_device_token,
     get_client_ip,
     get_current_device,
     get_current_user,
+    get_owned_child_or_404,
     get_owned_device_or_404,
     require_roles,
 )
@@ -357,3 +370,145 @@ async def device_command_websocket(websocket: WebSocket, device_id: str) -> None
         await ws_manager.disconnect(device_id, websocket)
     except Exception:
         await ws_manager.disconnect(device_id, websocket)
+
+
+# ---------------------------------------------------------------------------
+# F1 (CO THI TOT): Parent-Assigned Reward Tasks
+# ---------------------------------------------------------------------------
+@router.post("/tasks", status_code=status.HTTP_201_CREATED)
+def create_reward_task(
+    body: RewardTaskCreateRequest,
+    request: Request,
+    user: User = Depends(require_roles(["parent", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Parent creates a reward task (e.g., Finish Math homework -> +20 min)."""
+    child = get_owned_child_or_404(db, user, body.child_id)
+    task = RewardTask(
+        parent_id=child.parent_id,
+        child_id=child.id,
+        title=body.title.strip(),
+        reward_minutes=body.reward_minutes,
+        status="pending",
+    )
+    db.add(task)
+    db.flush()
+    record_audit_log(
+        db,
+        parent_id=child.parent_id,
+        child_id=child.id,
+        actor=user,
+        action="task.create",
+        resource_type="reward_task",
+        resource_id=str(task.id),
+        source_ip=get_client_ip(request),
+        new_value={"title": task.title, "reward_minutes": task.reward_minutes},
+    )
+    db.commit()
+    db.refresh(task)
+    return {
+        "id": task.id,
+        "child_id": task.child_id,
+        "title": task.title,
+        "reward_minutes": task.reward_minutes,
+        "status": task.status,
+    }
+
+
+@router.post("/tasks/{task_id}/complete")
+def mark_task_completed_by_child(
+    task_id: int,
+    user: User = Depends(require_roles(["child-view", "child", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Child marks a reward task as completed, awaiting parent approval."""
+    task = db.get(RewardTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
+    _ = get_owned_child_or_404(db, user, task.child_id)
+    if task.status != "pending":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task is not pending.")
+    task.status = "completed_by_child"
+    task.completed_at = utcnow()
+    db.commit()
+    return {"id": task.id, "status": task.status}
+
+
+@router.post("/tasks/{task_id}/decide")
+async def decide_reward_task(
+    task_id: int,
+    body: ExtensionDecisionRequest,
+    request: Request,
+    user: User = Depends(require_roles(["parent", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Parent approves or rejects a completed task; approval grants bonus minutes over WebSocket."""
+    task = db.get(RewardTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
+    child = get_owned_child_or_404(db, user, task.child_id)
+    if task.status in ("approved", "rejected"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task already decided.")
+
+    now = utcnow()
+    mapped_status = "approved" if body.decision == "approved" else "rejected"
+    task.status = mapped_status
+    task.decided_at = now
+
+    if mapped_status == "approved":
+        devices = (
+            db.execute(select(Device).where(Device.child_id == child.id, Device.is_revoked.is_(False)))
+            .scalars()
+            .all()
+        )
+        policy = db.execute(select(Policy).where(Policy.child_id == child.id)).scalar_one_or_none()
+        for dev in devices:
+            cmd = Command(
+                device_id=dev.id,
+                issued_by_user_id=user.id,
+                command_type="add_15_mins",
+                payload_json=json.dumps({"minutes": task.reward_minutes, "task_id": task.id}),
+                status="pending",
+            )
+            db.add(cmd)
+            db.flush()
+            delivered = await ws_manager.push_command(
+                dev.id,
+                {
+                    "type": "command",
+                    "command_id": cmd.id,
+                    "command_type": "add_15_mins",
+                    "payload": {"minutes": task.reward_minutes, "task_id": task.id},
+                    "created_at": cmd.created_at.isoformat(),
+                },
+            )
+            if delivered:
+                cmd.status = "sent"
+                cmd.delivered_at = now
+        if devices:
+            db.add(
+                Event(
+                    idempotency_key=f"task-reward-{task.id}-{uuid.uuid4().hex[:8]}",
+                    ts=now,
+                    device_id=devices[0].id,
+                    child_id=child.id,
+                    type="override_granted",
+                    subject=f"task_reward_{task.reward_minutes}_mins",
+                    duration_sec=task.reward_minutes * 60,
+                    policy_id=policy.id if policy else None,
+                )
+            )
+
+    record_audit_log(
+        db,
+        parent_id=child.parent_id,
+        child_id=child.id,
+        actor=user,
+        action=f"task.{mapped_status}",
+        resource_type="reward_task",
+        resource_id=str(task.id),
+        source_ip=get_client_ip(request),
+        new_value={"title": task.title, "reward_minutes": task.reward_minutes, "status": mapped_status},
+    )
+    db.commit()
+    return {"id": task.id, "status": task.status, "reward_minutes": task.reward_minutes}

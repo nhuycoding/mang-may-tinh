@@ -219,10 +219,13 @@ class AgentCore:
             if self.screentime.is_parent_paused(self._policy_payload):
                 return
             app_rules = list(self._policy_payload.get("app_rules", []))
+            payload_copy = dict(self._policy_payload)
             policy_id = self._policy_id
-        if not app_rules:
+        group_block_rules = self.screentime.tick_app_groups(payload_copy, self.app_controller._active_app, 0.0)
+        combined_rules = app_rules + group_block_rules
+        if not combined_rules:
             return
-        blocked_procs = self.app_controller.scan_and_enforce(app_rules, terminate=True)
+        blocked_procs = self.app_controller.scan_and_enforce(combined_rules, terminate=True)
         for bp in blocked_procs:
             self.repo.enqueue_event(
                 device_id=self._identity["device_id"],
@@ -640,10 +643,12 @@ class AgentCore:
 
         # Load persisted daily usage & cached policy for immediate offline enforcement
         usage = self.repo.get_daily_usage(self.screentime.usage_date)
+        group_usage = self.repo.get_app_group_usage(self.screentime.usage_date)
         self.screentime.load_persisted_state(
             used_sec=usage["used_sec"],
             bonus_sec=usage["bonus_sec"],
             usage_date=usage["usage_date"],
+            group_used_sec=group_usage,
         )
         cached_policy = self.repo.get_cached_policy()
         if cached_policy:
@@ -755,6 +760,13 @@ class AgentCore:
                 )
 
             self._enforce_app_rules_once()
+
+            # Advance independent per-group app budgets (F1 NEN CO)
+            with self._policy_lock:
+                payload_grp = dict(self._policy_payload)
+            self.screentime.tick_app_groups(payload_grp, self.app_controller._active_app, 1.5)
+            if self.screentime.group_used_sec:
+                self.repo.save_app_group_usage(self.screentime.usage_date, self.screentime.group_used_sec)
 
             # 60s Heartbeat & Offline Batch Sync
             if (now_mono - last_hb_mono) >= self.config.heartbeat_interval_sec:

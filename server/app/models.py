@@ -461,3 +461,50 @@ class PolicyExtras(Base):
     eye_break_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     parent_pause_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AppGroupBudget(Base):
+    """F1 (NEN CO): Per-application-group daily budget (e.g. Study=unlimited, Games=45m)."""
+
+    __tablename__ = "app_group_budgets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    group_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    apps_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    daily_limit_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # 0 = unlimited
+
+
+class RewardTask(Base):
+    """F1 (CO THI TOT): Parent-assigned reward task granting bonus screen-time on completion."""
+
+    __tablename__ = "reward_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    parent_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    reward_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserTotp(Base):
+    """F5 (DIEM CONG): Optional TOTP Two-Factor Authentication secret per user."""
+
+    __tablename__ = "user_totp"
+
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

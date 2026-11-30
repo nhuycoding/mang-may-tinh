@@ -46,6 +46,12 @@ _TRAY_ACTION_LABELS: dict[str, tuple[str, str]] = {
     "extension.denied": ("Đã từ chối yêu cầu thêm giờ", "Denied extra time request"),
     "enroll.pairing_code_created": ("Đã tạo mã ghép đôi thiết bị", "Created device pairing code"),
     "device.revoke": ("Đã thu hồi thiết bị", "Revoked device"),
+    "task.create": ("Đã giao nhiệm vụ thưởng giờ", "Assigned reward task"),
+    "task.approved": ("Đã duyệt nhiệm vụ thưởng giờ", "Approved reward task"),
+    "task.rejected": ("Đã từ chối nhiệm vụ", "Rejected reward task"),
+    "agent.uninstall_authorized": ("Đã xác thực gỡ cài đặt Agent", "Authorized Agent uninstall"),
+    "auth.totp_enabled": ("Đã bật bảo mật 2 lớp", "Enabled 2FA"),
+    "auth.totp_disabled": ("Đã tắt bảo mật 2 lớp", "Disabled 2FA"),
 }
 
 

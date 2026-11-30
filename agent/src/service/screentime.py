@@ -212,11 +212,20 @@ class ScreenTimeEngine:
         self.is_idle: bool = False
         self.is_paused: bool = False
         self.last_lock_reason: str = ""
+        self.group_used_sec: dict[str, float] = {}
 
-    def load_persisted_state(self, used_sec: int, bonus_sec: int, usage_date: str) -> None:
+    def load_persisted_state(
+        self,
+        used_sec: int,
+        bonus_sec: int,
+        usage_date: str,
+        group_used_sec: dict[str, int] | None = None,
+    ) -> None:
         self.used_sec = float(max(0, used_sec))
         self.bonus_sec = max(0, bonus_sec)
         self.usage_date = usage_date
+        if group_used_sec:
+            self.group_used_sec = {k: float(max(0, v)) for k, v in group_used_sec.items()}
         self._last_mono = self._monotonic()
         self._last_wall = self._wall_time()
 
@@ -340,6 +349,7 @@ class ScreenTimeEngine:
             self.usage_date = trusted_date
             self.used_sec = 0.0
             self.bonus_sec = 0
+            self.group_used_sec.clear()
             self._warned_thresholds.clear()
             self._grace_started_mono = None
             self.force_locked = False
@@ -420,6 +430,7 @@ class ScreenTimeEngine:
         if expired:
             if expiry_mode == "fail_open":
                 return result
+
             result.should_lock = True
             result.is_locked = True
             result.lock_reason = (
@@ -428,6 +439,7 @@ class ScreenTimeEngine:
             self.is_locked = True
             self.last_lock_reason = result.lock_reason
             return result
+
 
         # Force-locked by remote `lock_now` command
         if self.force_locked:
@@ -438,6 +450,7 @@ class ScreenTimeEngine:
             self.last_lock_reason = result.lock_reason
             return result
 
+
         # 7x48 Schedule check (lock within 5 seconds outside allowed hours)
         if not self.is_schedule_allowed(policy_payload, trusted_dt):
             result.should_lock = True
@@ -446,6 +459,7 @@ class ScreenTimeEngine:
             self.is_locked = True
             self.last_lock_reason = result.lock_reason
             return result
+
 
         # Warnings at 10, 5, and 1 minute remaining
         for threshold_sec, label in ((600, "10 minutes"), (300, "5 minutes"), (60, "1 minute")):
@@ -471,3 +485,38 @@ class ScreenTimeEngine:
             self.last_lock_reason = ""
 
         return result
+
+
+    def tick_app_groups(
+        self,
+        policy_payload: dict[str, Any],
+        active_app: str | None,
+        delta_sec: float,
+    ) -> list[dict[str, Any]]:
+        """F1 (NEN CO): Advance independent per-group counters and return exhausted app block rules."""
+        groups = policy_payload.get("app_group_budgets") or []
+        if not groups or self.is_paused or self.is_locked or self.is_idle:
+            return []
+
+        active_lower = active_app.strip().lower() if active_app else ""
+        exhausted_rules: list[dict[str, Any]] = []
+        for grp in groups:
+            gname = str(grp.get("name") or "").strip()
+            apps = [str(a).strip().lower() for a in (grp.get("apps") or []) if str(a).strip()]
+            limit_sec = int(grp.get("daily_limit_sec", 0))
+            if not gname or not apps:
+                continue
+            if active_lower and active_lower in apps:
+                self.group_used_sec[gname] = self.group_used_sec.get(gname, 0.0) + max(0.0, delta_sec)
+            if limit_sec > 0 and self.group_used_sec.get(gname, 0.0) >= limit_sec:
+                limit_min = round(limit_sec / 60)
+                for app_exe in apps:
+                    exhausted_rules.append(
+                        {
+                            "name": app_exe,
+                            "sha256": "",
+                            "action": "block",
+                            "reason": f"Group '{gname}' daily budget ({limit_min}m) reached.",
+                        }
+                    )
+        return exhausted_rules

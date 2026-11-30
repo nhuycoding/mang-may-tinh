@@ -10,8 +10,26 @@ param(
     [Parameter(Mandatory=$false)]
     [string]$ProjectRoot = (Resolve-Path "$PSScriptRoot\..\..").Path,
     [Parameter(Mandatory=$false)]
-    [switch]$PurgeData
+    [switch]$PurgeData,
+    [Parameter(Mandatory=$false)]
+    [switch]$SkipAuth
 )
+
+$ErrorActionPreference = "Stop"
+
+if (-not $SkipAuth) {
+    Write-Host "[OGK] 0. Verifying Parent Password with OGK-Server (F4 Safe Uninstall)..." -ForegroundColor Yellow
+    Push-Location $ProjectRoot
+    try {
+        & $PythonExe -m agent.scripts.safe_uninstall
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[OGK] Uninstall aborted: parent authorization failed." -ForegroundColor Red
+            exit 1
+        }
+    } finally {
+        Pop-Location
+    }
+}
 
 $ErrorActionPreference = "Continue"
 
