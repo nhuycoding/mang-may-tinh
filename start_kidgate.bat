@@ -85,7 +85,7 @@ powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort 8443 -State 
 if errorlevel 1 (
     echo.
     echo [Server] Dang khoi dong KidGate Server ^(https://127.0.0.1:8443^)...
-    start "KidGate Server (HTTPS :8443)" cmd /k "cd /d "%~dp0" && .venv\Scripts\python.exe -m server.app.main"
+    start "KidGate Server (HTTPS :8443)" /D "%~dp0" cmd /k ".venv\Scripts\python.exe -m server.app.main"
     timeout /t 3 /nobreak >nul
 ) else (
     echo.
