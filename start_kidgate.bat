@@ -104,7 +104,7 @@ if "!MODE!"=="3" (
 )
 
 :: 8. Doc PIN & Enroll thiet bi (neu chua enroll)
-for /f "delims=" %%i in ('".venv\Scripts\python.exe" -c "import json; print(json.load(open('server/certs/fingerprint.json'))['server_cert_sha256'])"') do set "PIN=%%i"
+for /f "delims=" %%i in ('.venv\Scripts\python.exe -c "import json; print(json.load(open('server/certs/fingerprint.json'))['server_cert_sha256'])"') do set "PIN=%%i"
 if "!PIN!"=="" (
     echo [LOI] Khong doc duoc server_cert_sha256 tu server\certs\fingerprint.json!
     pause
