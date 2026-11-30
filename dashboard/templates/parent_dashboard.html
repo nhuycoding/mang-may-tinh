@@ -259,7 +259,8 @@
         {% if not dev.is_revoked %}
         <div class="flex flex-wrap gap-2">
           <button onclick="sendUrgentCommand('{{ dev.id }}', 'lock_now')"
-                  class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
+                  {% if policy_payload and policy_payload.parent_pause_until %}disabled title="{{ t.pause_active_banner }}"{% endif %}
+                  class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold {% if policy_payload and policy_payload.parent_pause_until %}opacity-50 cursor-not-allowed{% endif %}">
             {{ t.dev_lock_now }}
           </button>
           <button onclick="sendUrgentCommand('{{ dev.id }}', 'unlock')"

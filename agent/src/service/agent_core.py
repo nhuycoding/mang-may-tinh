@@ -360,6 +360,10 @@ class AgentCore:
         logger.info("Executing remote command: %s (%s)", cmd_type, cmd_id)
 
         if cmd_type == "lock_now":
+            with self._policy_lock:
+                if self.screentime.is_parent_paused(self._policy_payload):
+                    logger.info("Ignoring lock_now command because Parent Pause is active.")
+                    return
             lock_reason = "Locked remotely by parent."
             self.screentime.force_locked = True
             self.screentime.is_locked = True

@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from datetime import timezone
 from server.app.database import SessionLocal, get_db
-from server.app.models import Child, Command, Device, Event, Policy, TimeExtensionRequest, User, utcnow
+from server.app.models import Child, Command, Device, Event, Policy, PolicyExtras, TimeExtensionRequest, User, utcnow
 from server.app.schemas import (
     CommandAckRequest,
     CommandCreateRequest,
@@ -44,6 +45,18 @@ async def issue_command(
     device = get_owned_device_or_404(db, user, body.device_id)
     if device.is_revoked:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Device is revoked.")
+
+    if body.command_type == "lock_now":
+        extras = db.get(PolicyExtras, device.child_id)
+        if extras is not None and extras.parent_pause_until is not None:
+            until_dt = extras.parent_pause_until
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+            if until_dt > utcnow():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot lock device while Parent Pause is active. Resume controls first.",
+                )
 
     cmd = Command(
         device_id=device.id,
