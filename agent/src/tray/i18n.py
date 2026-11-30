@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 TRAY_STRINGS: dict[str, dict[str, str]] = {
@@ -114,3 +115,64 @@ def tray_t(lang: str, key: str, **kwargs: object) -> str:
     table = TRAY_STRINGS.get(lang, TRAY_STRINGS["en"])
     template = table.get(key, TRAY_STRINGS["en"].get(key, key))
     return template.format(**kwargs) if kwargs else template
+
+
+_VI_NOTIF_TITLES: dict[str, str] = {
+    "Website Blocked": "Trang web bị chặn",
+    "Security Alert": "Cảnh báo bảo mật",
+    "Application Blocked": "Ứng dụng bị chặn",
+    "Device Locked": "Máy tính đã bị khóa",
+    "Device Unlocked": "Máy tính đã được mở khóa",
+    "Extra Time Granted": "Đã được cộng thêm giờ",
+    "Data Wiped": "Đã xóa dữ liệu",
+    "Screen-Time Reminder": "Nhắc nhở thời gian sử dụng",
+    "Workstation Locking": "Đang khóa máy tính",
+}
+
+_VI_EXACT_MESSAGES: dict[str, str] = {
+    "Parent remotely locked this computer.": "Phụ huynh đã khóa máy tính từ xa.",
+    "Parent unlocked this computer.": "Phụ huynh đã mở khóa máy tính.",
+    "Parent deleted local activity data.": "Phụ huynh đã xóa dữ liệu hoạt động trên máy.",
+    "Locked remotely by parent.": "Máy bị khóa từ xa bởi phụ huynh.",
+    "Outside allowed weekly schedule hours.": "Ngoài khung giờ cho phép theo lịch tuần.",
+    "Daily screen-time quota reached.": "Đã hết hạn mức thời gian sử dụng hôm nay.",
+}
+
+
+def translate_notification(lang: str, title: str, message: str) -> tuple[str, str]:
+    """Translate AgentCore English notification titles/messages when Tray UI is in Vietnamese."""
+    if lang != "vi":
+        return title, message
+
+    vi_title = _VI_NOTIF_TITLES.get(title, title)
+    if message in _VI_EXACT_MESSAGES:
+        return vi_title, _VI_EXACT_MESSAGES[message]
+
+    m = re.match(r"^Parent added \+(\d+) minutes today!$", message)
+    if m:
+        return vi_title, f"Phụ huynh đã cộng thêm +{m.group(1)} phút sử dụng hôm nay!"
+
+    m = re.match(r"^Screen-time reminder: (\d+) (minute|minutes) remaining today\.$", message)
+    if m:
+        return vi_title, f"Nhắc nhở: còn {m.group(1)} phút sử dụng hôm nay."
+
+    m = re.match(
+        r"^Daily screen-time limit reached! You have (\d+) seconds to save your work before lock\.$",
+        message,
+    )
+    if m:
+        return vi_title, f"Đã hết giờ sử dụng hôm nay! Bạn có {m.group(1)} giây để lưu bài trước khi máy khóa."
+
+    m = re.match(r"^Website '([^']+)' is blocked by family safety policy", message)
+    if m:
+        return vi_title, f"Trang web '{m.group(1)}' đã bị chặn theo quy tắc an toàn của gia đình."
+
+    m = re.match(r"^(.+?) was closed \((.+?)\) \[matched by .+?\]\.$", message)
+    if m:
+        return vi_title, f"Ứng dụng {m.group(1)} đã bị đóng ({m.group(2)})."
+
+    m = re.match(r"^Offline policy expired \(> (\d+) days offline, fail_closed\)\.$", message)
+    if m:
+        return vi_title, f"Chính sách ngoại tuyến đã hết hạn (mất mạng quá {m.group(1)} ngày)."
+
+    return vi_title, message

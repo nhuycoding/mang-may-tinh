@@ -58,7 +58,7 @@ from PIL import Image, ImageDraw
 from agent.src.config import AgentConfig
 from agent.src.storage.db import AgentLocalDB
 from agent.src.storage.repository import AgentRepository
-from agent.src.tray.i18n import load_tray_language, save_tray_language, tray_t
+from agent.src.tray.i18n import load_tray_language, save_tray_language, translate_notification, tray_t
 
 logger = logging.getLogger("ogk.tray")
 
@@ -271,9 +271,14 @@ class OGKTrayApp:
                     self._icon.title = self._remaining_text
 
                 for notif in st.get("notifications", []):
-                    self._show_popup(
+                    t_title, t_msg = translate_notification(
+                        self.lang,
                         notif.get("title", "Notice"),
                         notif.get("message", ""),
+                    )
+                    self._show_popup(
+                        t_title,
+                        t_msg,
                         notif.get("level", "info"),
                     )
             except Exception as exc:
