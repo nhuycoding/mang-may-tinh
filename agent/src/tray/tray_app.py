@@ -34,6 +34,8 @@ def _format_vn_ts(ts_str: str) -> str:
 
 _TRAY_ACTION_LABELS: dict[str, tuple[str, str]] = {
     "policy.update": ("Đã cập nhật quy tắc sử dụng", "Updated family rules"),
+    "policy.parent_pause": ("Đã tạm nghỉ kiểm soát (2 giờ)", "Paused controls (2 hours)"),
+    "policy.parent_resume": ("Đã bật lại quy tắc kiểm soát", "Resumed family controls"),
     "command.lock_now": ("Đã gửi lệnh khóa máy ngay", "Sent immediate lock command"),
     "command.unlock": ("Đã mở khóa máy tính", "Unlocked computer"),
     "command.add_15_mins": ("Đã cộng thêm +15 phút hôm nay", "Added +15 extra minutes"),

@@ -24,6 +24,39 @@ SAFESEARCH_CNAME_MAP: dict[str, str] = {
     "www.duckduckgo.com": "safe.duckduckgo.com.",
 }
 
+# Canary & common DNS-over-HTTPS (DoH) endpoints blocked when filtering is active (F2)
+DOH_CANARY_AND_ENDPOINT_DOMAINS: frozenset[str] = frozenset({
+    # Browser DoH canary domains
+    "use-application-dns.net",
+    "mask.icloud.com",
+    "mask-h2.icloud.com",
+    # Public DoH resolver hostnames
+    "dns.google",
+    "dns.google.com",
+    "cloudflare-dns.com",
+    "mozilla.cloudflare-dns.com",
+    "chrome.cloudflare-dns.com",
+    "1dot1dot1dot1.cloudflare-dns.com",
+    "dns.quad9.net",
+    "dns9.quad9.net",
+    "dns10.quad9.net",
+    "dns11.quad9.net",
+    "doh.opendns.com",
+    "doh.familyshield.opendns.com",
+    "dns.adguard.com",
+    "dns.adguard-dns.com",
+    "unfiltered.adguard-dns.com",
+    "doh.cleanbrowsing.org",
+    "security-filter-dns.cleanbrowsing.org",
+    "family-filter-dns.cleanbrowsing.org",
+    "dns.nextdns.io",
+    "doh.dns.sb",
+    "dns.alidns.com",
+    "doh.pub",
+    "dns.switch.ch",
+    "doh.applied-privacy.net",
+})
+
 # Background CDN, telemetry, ad-tech, OS/browser update, and OCSP domains excluded from
 # "Top visited domains" telemetry so parents see real sites rather than background noise.
 INFRASTRUCTURE_NOISE_DOMAINS: frozenset[str] = frozenset({
@@ -123,13 +156,15 @@ class OGKDNSResolver(BaseResolver):
 
         self._lock = threading.RLock()
         self._safesearch_enabled = True
+        self._parent_paused = False
         self._allowed_domains: set[str] = set()
         self._blocked_domains: set[str] = set()
 
-    def update_policy(self, policy_payload: dict[str, Any]) -> None:
+    def update_policy(self, policy_payload: dict[str, Any], *, parent_paused: bool = False) -> None:
         """Hot-reload DNS rules from a verified policy payload."""
         with self._lock:
             self._safesearch_enabled = bool(policy_payload.get("safesearch_enabled", True))
+            self._parent_paused = bool(parent_paused)
             self._allowed_domains = {
                 d.strip().lower().rstrip(".")
                 for d in policy_payload.get("allowed_domains", [])
@@ -141,6 +176,10 @@ class OGKDNSResolver(BaseResolver):
                     if d.strip():
                         blocked.add(d.strip().lower().rstrip("."))
             self._blocked_domains = blocked
+
+    def set_parent_paused(self, paused: bool) -> None:
+        with self._lock:
+            self._parent_paused = bool(paused)
 
     def _emit_event(self, event_type: str, sld: str, reason: str = "") -> None:
         if self.on_event is not None:
@@ -174,11 +213,22 @@ class OGKDNSResolver(BaseResolver):
 
         with self._lock:
             safesearch = self._safesearch_enabled
+            paused = self._parent_paused
             allowed = self._allowed_domains
             blocked = self._blocked_domains
 
-        # 0. Disable automatic browser DoH (DNS-over-HTTPS) via official canary domains
-        if qname in ("use-application-dns.net", "mask.icloud.com", "mask-h2.icloud.com"):
+        if paused:
+            self._emit_event("domain_query", sld, "")
+            try:
+                return self._forward_upstream(request)
+            except Exception as exc:
+                logger.debug("Upstream DNS forward failed for %s: %s", qname, exc)
+                reply = request.reply()
+                reply.header.rcode = RCODE.SERVFAIL
+                return reply
+
+        # 0. Disable automatic browser DoH & block known DoH endpoints via NXDOMAIN (F2)
+        if domain_matches_set(qname, DOH_CANARY_AND_ENDPOINT_DOMAINS) is not None:
             reply = request.reply()
             reply.header.rcode = RCODE.NXDOMAIN
             return reply
@@ -267,8 +317,11 @@ class LocalDNSProxyServer:
         self._udp_server: DNSServer | None = None
         self._tcp_server: DNSServer | None = None
 
-    def update_policy(self, policy_payload: dict[str, Any]) -> None:
-        self.resolver.update_policy(policy_payload)
+    def update_policy(self, policy_payload: dict[str, Any], *, parent_paused: bool = False) -> None:
+        self.resolver.update_policy(policy_payload, parent_paused=parent_paused)
+
+    def set_parent_paused(self, paused: bool) -> None:
+        self.resolver.set_parent_paused(paused)
 
     def start(self) -> None:
         self._udp_server = DNSServer(

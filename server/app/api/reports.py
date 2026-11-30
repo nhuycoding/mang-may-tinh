@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import csv
+import io
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Cookie, Depends, Query, Request
+from fastapi.responses import HTMLResponse, Response
+from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from server.app.crypto import decrypt_field
 from server.app.database import get_db
-from server.app.models import AppMetadata, Device, Event, Policy, TimeExtensionRequest, User, utcnow
-from server.app.security import _as_utc, get_owned_child_or_404, require_roles
+from server.app.i18n import load_translations, resolve_language
+from server.app.models import AppMetadata, Device, Event, Policy, TimeExtensionRequest, User, WebSession, utcnow
+from server.app.crypto import hash_token
+from server.app.security import SESSION_COOKIE_NAME, _as_utc, get_owned_child_or_404, require_roles
+
+_REPORT_TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parents[3] / "dashboard" / "templates"))
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 VN_TZ = timezone(timedelta(hours=7))
@@ -319,3 +328,120 @@ def get_today_child_transparency(
         ],
         "blocked_items": blocked_today[:20],
     }
+
+
+def _resolve_web_or_bearer_user(
+    ogk_session: str | None,
+    db: Session,
+) -> User | None:
+    if not ogk_session:
+        return None
+    ws = db.get(WebSession, hash_token(ogk_session))
+    now = utcnow()
+    if ws is None or ws.revoked_at is not None:
+        return None
+    exp = _as_utc(ws.expires_at)
+    if exp is not None and exp <= now:
+        return None
+    user = db.get(User, ws.user_id)
+    if user is None or not user.is_active or user.role not in ("parent", "admin"):
+        return None
+    return user
+
+
+@router.get("/{child_id}/export.csv")
+def export_weekly_report_csv(
+    child_id: int,
+    days: int = Query(default=7, ge=1, le=90),
+    user: User = Depends(require_roles(["parent", "admin"])),
+    db: Session = Depends(get_db),
+) -> Response:
+    """F3 (NEN CO): Export child's weekly usage report to UTF-8 BOM CSV."""
+    summary = get_child_report_summary(child_id=child_id, days=days, user=user, db=db)
+    now_vn = utcnow().astimezone(VN_TZ)
+    start_vn = datetime(now_vn.year, now_vn.month, now_vn.day, tzinfo=VN_TZ) - timedelta(days=days - 1)
+    since_utc = start_vn.astimezone(timezone.utc)
+
+    recent_events = (
+        db.execute(
+            select(Event)
+            .where(Event.child_id == child_id, Event.ts >= since_utc)
+            .order_by(Event.ts.desc())
+            .limit(500)
+        )
+        .scalars()
+        .all()
+    )
+
+    buf = io.StringIO()
+    buf.write("\ufeff")  # UTF-8 BOM for Microsoft Excel on Windows
+    writer = csv.writer(buf)
+    writer.writerow(["KidGate Weekly Usage Report"])
+    writer.writerow(["Child", summary["child_name"]])
+    writer.writerow(["Window (Days)", summary["window_days"]])
+    writer.writerow(["Generated (UTC+7)", now_vn.strftime("%Y-%m-%d %H:%M:%S")])
+    writer.writerow(["Used Today (min)", round(summary["used_today_sec"] / 60, 1)])
+    writer.writerow(["Daily Quota (min)", round(summary["daily_quota_sec"] / 60, 1)])
+    writer.writerow(["Blocked Apps (7d)", summary["block_counts"]["blocked_apps"]])
+    writer.writerow(["Blocked Domains (7d)", summary["block_counts"]["blocked_domains"]])
+    writer.writerow([])
+
+    writer.writerow(["=== Daily Usage ==="])
+    writer.writerow(["Date", "Minutes", "Seconds"])
+    for d in summary["daily_chart"]:
+        writer.writerow([d["date"], d["minutes"], d["seconds"]])
+    writer.writerow([])
+
+    writer.writerow(["=== Top 10 Applications ==="])
+    writer.writerow(["Display Name", "Process", "Minutes", "Seconds"])
+    for a in summary["top_apps"]:
+        writer.writerow([a.get("display_name", a["name"]), a["name"], a["minutes"], a["seconds"]])
+    writer.writerow([])
+
+    writer.writerow(["=== Top 10 Domains ==="])
+    writer.writerow(["Domain", "DNS Queries"])
+    for dom in summary["top_domains"]:
+        writer.writerow([dom["domain"], dom["queries"]])
+    writer.writerow([])
+
+    writer.writerow(["=== Recent Events (max 500) ==="])
+    writer.writerow(["Timestamp (UTC+7)", "Type", "Subject", "Duration (s)"])
+    for ev in recent_events:
+        if ev.type == "domain_query" and _is_noise_domain(ev.subject):
+            continue
+        ev_vn = (_as_utc(ev.ts) or utcnow()).astimezone(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        writer.writerow([ev_vn, ev.type, ev.subject, ev.duration_sec])
+
+    filename = f"kidgate_report_child{child_id}_{now_vn.strftime('%Y%m%d')}.csv"
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{child_id}/print", response_class=HTMLResponse)
+def printable_weekly_report(
+    child_id: int,
+    request: Request,
+    days: int = Query(default=7, ge=1, le=90),
+    ogk_session: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    db: Session = Depends(get_db),
+):
+    """F3 (NEN CO): Clean print-to-PDF weekly report view."""
+    user = _resolve_web_or_bearer_user(ogk_session, db)
+    if user is None:
+        return HTMLResponse("Authentication required.", status_code=401)
+    summary = get_child_report_summary(child_id=child_id, days=days, user=user, db=db)
+    lang = resolve_language(request)
+    now_vn = utcnow().astimezone(VN_TZ).strftime("%Y-%m-%d %H:%M:%S (UTC+7)")
+    return _REPORT_TEMPLATES.TemplateResponse(
+        request,
+        "report_print.html",
+        {
+            "summary": summary,
+            "generated_at": now_vn,
+            "lang": lang,
+            "t": load_translations(lang),
+        },
+    )

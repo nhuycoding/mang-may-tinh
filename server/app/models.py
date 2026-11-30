@@ -448,3 +448,16 @@ class AppMetadata(Base):
     process_name: Mapped[str] = mapped_column(String(120), primary_key=True)
     friendly_name: Mapped[str] = mapped_column(String(255), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class PolicyExtras(Base):
+    """Additional policy controls (20-20-20 eye break, 2-hour parent pause) stored separately for zero-migration compatibility."""
+
+    __tablename__ = "policy_extras"
+
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), primary_key=True
+    )
+    eye_break_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    parent_pause_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

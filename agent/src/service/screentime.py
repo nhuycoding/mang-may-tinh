@@ -166,6 +166,8 @@ class TickResult:
     clock_tamper_detected: bool = False
     clock_tamper_reason: str = ""
     offline_policy_expired: bool = False
+    eye_break_due: bool = False
+    is_parent_paused: bool = False
 
 
 class ScreenTimeEngine:
@@ -182,11 +184,13 @@ class ScreenTimeEngine:
         wall_time_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         idle_sec_fn: Callable[[], float] = get_windows_idle_seconds,
         locked_fn: Callable[[], bool] = is_workstation_locked,
+        eye_break_interval_sec: int = 1200,
     ) -> None:
         self._monotonic = monotonic_fn
         self._wall_time = wall_time_fn
         self._idle_sec = idle_sec_fn
         self._is_locked = locked_fn
+        self.eye_break_interval_sec = max(10, int(eye_break_interval_sec))
 
         self.used_sec: float = 0.0
         self.bonus_sec: int = 0
@@ -202,9 +206,11 @@ class ScreenTimeEngine:
         self.tamper_detected_count: int = 0
         self._warned_thresholds: set[int] = set()  # {600, 300, 60}
         self._grace_started_mono: float | None = None
+        self._eye_break_active_sec: float = 0.0
         self.force_locked: bool = False
         self.is_locked: bool = False
         self.is_idle: bool = False
+        self.is_paused: bool = False
         self.last_lock_reason: str = ""
 
     def load_persisted_state(self, used_sec: int, bonus_sec: int, usage_date: str) -> None:
@@ -251,6 +257,22 @@ class ScreenTimeEngine:
         self.force_locked = False
         # Re-arm warnings below the new remaining threshold
         self._warned_thresholds.clear()
+
+    def is_parent_paused(self, policy_payload: dict[str, Any]) -> bool:
+        """Return True if Parent Pause (2h temporary control suspension) is currently active."""
+        raw = policy_payload.get("parent_pause_until")
+        if not raw:
+            return False
+        try:
+            until_dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+            now_utc = self.trusted_now()
+            if now_utc.tzinfo is None:
+                now_utc = now_utc.replace(tzinfo=timezone.utc)
+            return now_utc < until_dt
+        except Exception:
+            return False
 
     def is_schedule_allowed(self, policy_payload: dict[str, Any], dt: datetime) -> bool:
         """Evaluate 7x48 weekly schedule matrix (Mon=0..Sun=6, 48 30-min slots in Vietnam time)."""
@@ -322,6 +344,10 @@ class ScreenTimeEngine:
             self._grace_started_mono = None
             self.force_locked = False
 
+        # Check Parent Pause (2h temporary suspension of all controls)
+        paused = self.is_parent_paused(policy_payload)
+        self.is_paused = paused
+
         # Check offline policy expiration
         expired, expiry_mode = self.check_offline_expiry(policy_payload, last_verified_server_time_iso)
 
@@ -336,14 +362,45 @@ class ScreenTimeEngine:
         idle_timeout = int(policy_payload.get("idle_timeout_sec", 300))
         grace_period = int(policy_payload.get("grace_period_sec", 60))
 
-        # Active usage counting: pause when locked or idle > idle_timeout_sec (5 mins default)
+        # Active usage counting: pause when locked, parent-paused, or idle > idle_timeout_sec
         idle_sec = self._idle_sec()
         locked = self._is_locked()
         is_idle = idle_sec > idle_timeout
         self.is_idle = is_idle
+
+        if paused:
+            self.is_locked = False
+            self.force_locked = False
+            self.last_lock_reason = ""
+            self._grace_started_mono = None
+            self._eye_break_active_sec = 0.0
+            used_int = int(self.used_sec)
+            remaining = max(0, effective_quota - used_int)
+            return TickResult(
+                used_sec=used_int,
+                effective_quota_sec=effective_quota,
+                remaining_sec=remaining,
+                is_locked=False,
+                is_idle=is_idle,
+                clock_tamper_detected=tamper_detected,
+                clock_tamper_reason=tamper_reason,
+                offline_policy_expired=expired,
+                is_parent_paused=True,
+            )
+
         self.is_locked = locked or self.force_locked
+        eye_break_due = False
         if not locked and not self.force_locked and not is_idle:
             self.used_sec += delta_mono
+            if bool(policy_payload.get("eye_break_enabled", True)):
+                self._eye_break_active_sec += delta_mono
+                if self._eye_break_active_sec >= self.eye_break_interval_sec:
+                    self._eye_break_active_sec = 0.0
+                    eye_break_due = True
+            else:
+                self._eye_break_active_sec = 0.0
+        else:
+            self._eye_break_active_sec = 0.0
 
         used_int = int(self.used_sec)
         remaining = max(0, effective_quota - used_int)
@@ -356,6 +413,7 @@ class ScreenTimeEngine:
             clock_tamper_detected=tamper_detected,
             clock_tamper_reason=tamper_reason,
             offline_policy_expired=expired,
+            eye_break_due=eye_break_due,
         )
 
         # Explicit offline expiry behavior

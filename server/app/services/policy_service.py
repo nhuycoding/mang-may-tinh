@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -13,10 +14,20 @@ from server.app.crypto import canonical_json, sign_policy_payload
 from server.app.models import (
     DomainCategory,
     Policy,
+    PolicyExtras,
     default_blocked_categories_json,
     default_weekly_schedule_json,
     utcnow,
 )
+
+
+def get_or_create_policy_extras(db: Session, child_id: int) -> PolicyExtras:
+    extras = db.get(PolicyExtras, child_id)
+    if extras is None:
+        extras = PolicyExtras(child_id=child_id, eye_break_enabled=True, parent_pause_until=None)
+        db.add(extras)
+        db.flush()
+    return extras
 
 
 def build_policy_payload(policy: Policy, db: Session | None = None) -> dict[str, Any]:
@@ -29,11 +40,23 @@ def build_policy_payload(policy: Policy, db: Session | None = None) -> dict[str,
 
     # Include categorized blocked domains from domain_categories so Agent DNS proxy works offline
     category_blocked_domains: list[str] = []
-    if db is not None and blocked_categories:
-        rows = db.execute(
-            select(DomainCategory.domain).where(DomainCategory.category.in_(blocked_categories))
-        ).scalars().all()
-        category_blocked_domains = sorted(set(rows))
+    eye_break_enabled = True
+    parent_pause_until_iso: str | None = None
+    if db is not None:
+        if blocked_categories:
+            rows = db.execute(
+                select(DomainCategory.domain).where(DomainCategory.category.in_(blocked_categories))
+            ).scalars().all()
+            category_blocked_domains = sorted(set(rows))
+        extras = db.get(PolicyExtras, policy.child_id)
+        if extras is not None:
+            eye_break_enabled = bool(extras.eye_break_enabled)
+            if extras.parent_pause_until is not None:
+                dt = extras.parent_pause_until
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if dt > utcnow():
+                    parent_pause_until_iso = dt.isoformat()
 
     return {
         "policy_id": policy.id,
@@ -47,6 +70,8 @@ def build_policy_payload(policy: Policy, db: Session | None = None) -> dict[str,
         "offline_expiry_days": policy.offline_expiry_days,
         "offline_expiry_mode": policy.offline_expiry_mode,
         "safesearch_enabled": policy.safesearch_enabled,
+        "eye_break_enabled": eye_break_enabled,
+        "parent_pause_until": parent_pause_until_iso,
         "blocked_categories": blocked_categories,
         "category_blocked_domains": category_blocked_domains,
         "allowed_domains": allowed_domains,

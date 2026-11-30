@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KidGate — {{ t.report_print_title }} ({{ summary.child_name }})</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; color: #0f172a !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 p-6 md:p-10 font-sans">
+  <div class="max-w-4xl mx-auto bg-white rounded-2xl border border-slate-200 p-8 shadow-sm space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">KidGate — {{ t.report_print_title }}</h1>
+        <p class="text-sm text-slate-600 mt-1">
+          {{ summary.child_name }} &bull; {{ summary.window_days }} {{ t.report_days }} &bull; {{ generated_at }}
+        </p>
+      </div>
+      <button onclick="window.print()"
+              class="no-print px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">
+        {{ t.report_save_pdf }}
+      </button>
+    </div>
+
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+        <div class="text-xs text-slate-500">{{ t.kpi_used_today }}</div>
+        <div class="text-xl font-bold mt-1">{{ (summary.used_today_sec / 60) | round(1) }} {{ t.unit_min }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+        <div class="text-xs text-slate-500">{{ t.kpi_quota }}</div>
+        <div class="text-xl font-bold mt-1">{{ (summary.daily_quota_sec / 60) | round(0) | int }} {{ t.unit_min }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+        <div class="text-xs text-slate-500">{{ t.kpi_apps }} ({{ t.report_blocked }})</div>
+        <div class="text-xl font-bold text-amber-600 mt-1">{{ summary.block_counts.blocked_apps }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+        <div class="text-xs text-slate-500">{{ t.kpi_sites }} ({{ t.report_blocked }})</div>
+        <div class="text-xl font-bold text-amber-600 mt-1">{{ summary.block_counts.blocked_domains }}</div>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="text-base font-bold mb-2">{{ t.chart_7day_title }}</h2>
+      <table class="w-full text-sm border border-slate-200">
+        <thead class="bg-slate-100 text-xs uppercase text-slate-600">
+          <tr>
+            <th class="px-3 py-2 text-left">{{ t.report_date }}</th>
+            <th class="px-3 py-2 text-right">{{ t.top_apps_col_usage }}</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200">
+          {% for d in summary.daily_chart %}
+          <tr>
+            <td class="px-3 py-1.5">{{ d.date }}</td>
+            <td class="px-3 py-1.5 text-right font-medium">{{ d.minutes }} {{ t.unit_min }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div>
+        <h2 class="text-base font-bold mb-2">{{ t.top_apps_title }}</h2>
+        <table class="w-full text-sm border border-slate-200">
+          <thead class="bg-slate-100 text-xs uppercase text-slate-600">
+            <tr>
+              <th class="px-3 py-2 text-left">{{ t.top_apps_col_app }}</th>
+              <th class="px-3 py-2 text-right">{{ t.top_apps_col_usage }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            {% for item in summary.top_apps %}
+            <tr>
+              <td class="px-3 py-1.5">{{ item.display_name or item.name }}</td>
+              <td class="px-3 py-1.5 text-right">{{ item.minutes }} {{ t.unit_min }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="2" class="px-3 py-4 text-center text-slate-500">{{ t.top_apps_empty }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <h2 class="text-base font-bold mb-2">{{ t.top_domains_title }}</h2>
+        <table class="w-full text-sm border border-slate-200">
+          <thead class="bg-slate-100 text-xs uppercase text-slate-600">
+            <tr>
+              <th class="px-3 py-2 text-left">{{ t.top_domains_col_domain }}</th>
+              <th class="px-3 py-2 text-right">{{ t.top_domains_col_queries }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            {% for item in summary.top_domains %}
+            <tr>
+              <td class="px-3 py-1.5">{{ item.domain }}</td>
+              <td class="px-3 py-1.5 text-right">{{ item.queries }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="2" class="px-3 py-4 text-center text-slate-500">{{ t.top_domains_empty }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

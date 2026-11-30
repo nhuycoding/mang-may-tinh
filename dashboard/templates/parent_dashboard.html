@@ -24,8 +24,34 @@
               class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">
         {{ t.dash_add_child }}
       </button>
+      {% if selected_child %}
+      {% if policy_payload and policy_payload.parent_pause_until %}
+      <button onclick="toggleParentPause({{ selected_child.id }}, true)"
+              class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+        {{ t.pause_btn_resume }}
+      </button>
+      {% else %}
+      <button onclick="toggleParentPause({{ selected_child.id }}, false)"
+              class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold">
+        {{ t.pause_btn_2h }}
+      </button>
+      {% endif %}
+      {% endif %}
     </div>
   </div>
+
+  {% if selected_child and policy_payload and policy_payload.parent_pause_until %}
+  <div class="rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm text-amber-900 dark:text-amber-200">
+    <div>
+      <span class="font-semibold">{{ t.pause_active_banner }}:</span>
+      <span class="font-bold">{{ policy_payload.parent_pause_until | vn_time('%H:%M %d/%m/%Y (UTC+7)') }}</span>
+    </div>
+    <button onclick="toggleParentPause({{ selected_child.id }}, true)"
+            class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold self-start sm:self-auto">
+      {{ t.pause_btn_resume }}
+    </button>
+  </div>
+  {% endif %}
 
   {% if not selected_child %}
   <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center">
@@ -91,7 +117,19 @@
     <!-- Chart + Extension Requests Queue -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div class="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-        <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-3">{{ t.chart_7day_title }}</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.chart_7day_title }}</h2>
+          <div class="flex items-center gap-2">
+            <a href="/reports/{{ selected_child.id }}/export.csv?days=7"
+               class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+              {{ t.report_export_csv }}
+            </a>
+            <a href="/reports/{{ selected_child.id }}/print?days=7" target="_blank" rel="noopener"
+               class="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 text-xs font-semibold">
+              {{ t.report_export_pdf }}
+            </a>
+          </div>
+        </div>
         <div class="h-64">
           <canvas id="usageChart"></canvas>
         </div>
@@ -326,11 +364,18 @@
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.pol_web_title }}</h2>
             <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.pol_web_desc }}</p>
           </div>
-          <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
-            <input type="checkbox" id="safesearch_enabled" class="w-4 h-4 rounded text-indigo-600"
-                   {% if policy_payload.safesearch_enabled %}checked{% endif %} />
-            {{ t.pol_safesearch }}
-          </label>
+          <div class="flex flex-wrap items-center gap-4">
+            <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input type="checkbox" id="safesearch_enabled" class="w-4 h-4 rounded text-indigo-600"
+                     {% if policy_payload.safesearch_enabled %}checked{% endif %} />
+              {{ t.pol_safesearch }}
+            </label>
+            <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input type="checkbox" id="eye_break_enabled" class="w-4 h-4 rounded text-indigo-600"
+                     {% if policy_payload.eye_break_enabled is not defined or policy_payload.eye_break_enabled %}checked{% endif %} />
+              {{ t.pol_eye_break }}
+            </label>
+          </div>
         </div>
 
         <div>
@@ -675,6 +720,7 @@ if (policyForm) {
       offline_expiry_days: parseInt(document.getElementById("offline_expiry_days").value, 10),
       offline_expiry_mode: document.getElementById("offline_expiry_mode").value,
       safesearch_enabled: document.getElementById("safesearch_enabled").checked,
+      eye_break_enabled: document.getElementById("eye_break_enabled").checked,
       weekly_schedule: SCHEDULE_MATRIX,
       blocked_categories: blockedCategories,
       blocked_domains: blockedDomains,
@@ -693,6 +739,17 @@ if (policyForm) {
       showToast(err.message, "error");
     }
   });
+}
+
+async function toggleParentPause(childId, resume) {
+  try {
+    const endpoint = resume ? `/policy/${childId}/resume` : `/policy/${childId}/pause?hours=2`;
+    await apiFetch(endpoint, { method: "POST" });
+    showToast(tr(resume ? "resume_toast_ok" : "pause_toast_ok"), "success");
+    setTimeout(() => window.location.reload(), 700);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 }
 
 async function generatePairingCode(childId) {

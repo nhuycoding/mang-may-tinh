@@ -127,6 +127,9 @@ _VI_NOTIF_TITLES: dict[str, str] = {
     "Data Wiped": "Đã xóa dữ liệu",
     "Screen-Time Reminder": "Nhắc nhở thời gian sử dụng",
     "Workstation Locking": "Đang khóa máy tính",
+    "Eye Break (20-20-20)": "Nghỉ mắt (Quy tắc 20-20-20)",
+    "Parent Pause Active": "Đang tạm nghỉ kiểm soát",
+    "Parent Pause Ended": "Đã bật lại kiểm soát",
 }
 
 _VI_EXACT_MESSAGES: dict[str, str] = {
@@ -136,6 +139,11 @@ _VI_EXACT_MESSAGES: dict[str, str] = {
     "Locked remotely by parent.": "Máy bị khóa từ xa bởi phụ huynh.",
     "Outside allowed weekly schedule hours.": "Ngoài khung giờ cho phép theo lịch tuần.",
     "Daily screen-time quota reached.": "Đã hết hạn mức thời gian sử dụng hôm nay.",
+    "You have used the screen for 20 minutes. Look 20 feet (6m) away for 20 seconds to rest your eyes!": (
+        "Bạn đã dùng máy tính liên tục 20 phút rồi. Hãy nhìn xa khoảng 6 mét trong 20 giây để bảo vệ mắt nhé!"
+    ),
+    "Parent paused all device controls for up to 2 hours.": "Phụ huynh đã tạm dừng mọi kiểm soát thiết bị (tối đa 2 giờ).",
+    "Family safety controls have resumed.": "Chế độ tạm nghỉ đã kết thúc, quy tắc bảo vệ đã hoạt động trở lại.",
 }
 
 
@@ -174,5 +182,9 @@ def translate_notification(lang: str, title: str, message: str) -> tuple[str, st
     m = re.match(r"^Offline policy expired \(> (\d+) days offline, fail_closed\)\.$", message)
     if m:
         return vi_title, f"Chính sách ngoại tuyến đã hết hạn (mất mạng quá {m.group(1)} ngày)."
+
+    m = re.match(r"^Manual DNS change detected on (.+?)\. Reverted to KidGate safe DNS\.$", message)
+    if m:
+        return vi_title, f"Phát hiện đổi DNS thủ công trên {m.group(1)}. Đã tự động đưa về DNS an toàn KidGate."
 
     return vi_title, message

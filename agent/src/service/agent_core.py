@@ -35,6 +35,7 @@ from agent.src.service.network_dns import (
     configure_system_dns,
     restore_system_dns,
     sync_windows_hosts_blocklist,
+    verify_and_enforce_system_dns,
 )
 from agent.src.service.screentime import (
     ScreenTimeEngine,
@@ -68,7 +69,7 @@ class AgentCore:
 
         self.db = AgentLocalDB(config.db_path)
         self.repo = AgentRepository(self.db)
-        self.screentime = ScreenTimeEngine()
+        self.screentime = ScreenTimeEngine(eye_break_interval_sec=config.eye_break_interval_sec)
         self.app_controller = AppController()
         self.dns_proxy: LocalDNSProxyServer | None = None
         self.ipc_server: LocalIPCServer | None = None
@@ -80,6 +81,7 @@ class AgentCore:
         self._policy_lock = threading.RLock()
         self._sync_lock = threading.Lock()
         self._dns_configured_by_agent: bool = False
+        self._was_parent_paused: bool = False
 
         self._identity: dict[str, Any] | None = None
         self._policy_payload: dict[str, Any] = {}
@@ -157,14 +159,18 @@ class AgentCore:
             self._policy_payload = cached["payload"]
             self._last_verified_server_time = cached.get("last_verified_server_time")
             payload_copy = dict(self._policy_payload)
+        paused = self.screentime.is_parent_paused(payload_copy)
         if self.dns_proxy is not None:
-            self.dns_proxy.update_policy(payload_copy)
+            self.dns_proxy.update_policy(payload_copy, parent_paused=paused)
         if self.enable_dns:
-            blocked_all = set(payload_copy.get("blocked_domains", [])) | set(
-                payload_copy.get("category_blocked_domains", [])
-            )
-            allowed_all = set(payload_copy.get("allowed_domains", []))
-            sync_windows_hosts_blocklist(blocked_all, allowed_all)
+            if paused:
+                clear_windows_hosts_blocklist()
+            else:
+                blocked_all = set(payload_copy.get("blocked_domains", [])) | set(
+                    payload_copy.get("category_blocked_domains", [])
+                )
+                allowed_all = set(payload_copy.get("allowed_domains", []))
+                sync_windows_hosts_blocklist(blocked_all, allowed_all)
         logger.info("Hot-reloaded policy v%d in memory (DNS + Hosts + App + ScreenTime).", self._policy_version)
 
     def _call_with_refresh(self, fn):
@@ -210,6 +216,8 @@ class AgentCore:
         if not self._identity:
             return
         with self._policy_lock:
+            if self.screentime.is_parent_paused(self._policy_payload):
+                return
             app_rules = list(self._policy_payload.get("app_rules", []))
             policy_id = self._policy_id
         if not app_rules:
@@ -522,6 +530,39 @@ class AgentCore:
                     payload,
                     last_verified_server_time_iso=last_srv_time,
                 )
+                if tick_res.is_parent_paused != self._was_parent_paused:
+                    self._was_parent_paused = tick_res.is_parent_paused
+                    if tick_res.is_parent_paused:
+                        self._notified_lock_reason = None
+                        if self.dns_proxy is not None:
+                            self.dns_proxy.set_parent_paused(True)
+                        if self.enable_dns:
+                            clear_windows_hosts_blocklist()
+                        self.push_notification(
+                            "Parent Pause Active",
+                            "Parent paused all device controls for up to 2 hours.",
+                            "info",
+                        )
+                    else:
+                        if self.dns_proxy is not None:
+                            self.dns_proxy.set_parent_paused(False)
+                        if self.enable_dns:
+                            blocked_all = set(payload.get("blocked_domains", [])) | set(
+                                payload.get("category_blocked_domains", [])
+                            )
+                            allowed_all = set(payload.get("allowed_domains", []))
+                            sync_windows_hosts_blocklist(blocked_all, allowed_all)
+                        self.push_notification(
+                            "Parent Pause Ended",
+                            "Family safety controls have resumed.",
+                            "info",
+                        )
+                if tick_res.eye_break_due:
+                    self.push_notification(
+                        "Eye Break (20-20-20)",
+                        "You have used the screen for 20 minutes. Look 20 feet (6m) away for 20 seconds to rest your eyes!",
+                        "info",
+                    )
                 for warn in tick_res.warnings:
                     self.push_notification("Screen-Time Reminder", warn, "warning")
                     self.repo.enqueue_event(
@@ -651,6 +692,7 @@ class AgentCore:
         self._st_thread.start()
 
         last_hb_mono = time.monotonic()
+        last_dns_guard_mono = time.monotonic()
         self._last_tray_heartbeat_mono = time.monotonic()
 
         # Main enforcement loop (1.5s tick for real-time app tracking & SHA-256 blocking + 60s heartbeat)
@@ -664,6 +706,35 @@ class AgentCore:
                         f"Tray UI unresponsive for > {self.config.tray_watchdog_timeout_sec}s"
                     )
                     break
+
+            # F2 (NEN CO): Guard against manual Windows DNS override (e.g. changing back to 8.8.8.8)
+            if (
+                self.enable_dns
+                and self.config.dns_bind_port == 53
+                and (now_mono - last_dns_guard_mono) >= self.config.dns_guard_interval_sec
+            ):
+                last_dns_guard_mono = now_mono
+                with self._policy_lock:
+                    is_paused_now = self.screentime.is_parent_paused(self._policy_payload)
+                if not is_paused_now:
+                    reverted = verify_and_enforce_system_dns(
+                        self.config.data_dir / "original_dns.json",
+                        expected_dns=self.config.dns_bind_host,
+                    )
+                    if reverted:
+                        self.repo.enqueue_event(
+                            device_id=self._identity["device_id"],
+                            child_id=self._identity["child_id"],
+                            event_type="quota_warning",
+                            subject="dns_tamper_reverted",
+                            duration_sec=0,
+                            policy_id=self._policy_id,
+                        )
+                        self.push_notification(
+                            "Security Alert",
+                            f"Manual DNS change detected on {', '.join(reverted)}. Reverted to KidGate safe DNS.",
+                            "warning",
+                        )
 
             # F2: Real Windows Process Tracking (Top 10 apps + What I used today) & SHA-256 App Blocking
             usage_events = self.app_controller.track_foreground_app(

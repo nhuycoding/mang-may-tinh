@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from server.app.crypto import decrypt_field
 from server.app.database import get_db
-from server.app.models import Device, DomainCategory, Policy, User
+from server.app.models import Device, DomainCategory, Policy, User, utcnow
 from server.app.schemas import PaginatedResponse, PolicyUpdateRequest, SignedPolicyResponse
 from server.app.security import (
     get_client_ip,
@@ -24,6 +25,7 @@ from server.app.services.audit_service import record_audit_log
 from server.app.services.policy_service import (
     build_policy_payload,
     create_default_policy,
+    get_or_create_policy_extras,
     sign_and_persist_policy,
     sign_policy_for_device,
 )
@@ -167,6 +169,9 @@ async def update_child_policy(
         policy.offline_expiry_mode = body.offline_expiry_mode
     if body.safesearch_enabled is not None:
         policy.safesearch_enabled = body.safesearch_enabled
+    if body.eye_break_enabled is not None:
+        extras = get_or_create_policy_extras(db, child.id)
+        extras.eye_break_enabled = body.eye_break_enabled
     if body.blocked_categories is not None:
         policy.blocked_categories_json = json.dumps(body.blocked_categories, separators=(",", ":"))
     if body.allowed_domains is not None:
@@ -249,3 +254,109 @@ async def update_child_policy(
         signature_hmac=policy.signature_hmac,
         updated_at=policy.updated_at,
     )
+
+
+async def _push_policy_update_ws(db: Session, child_id: int, policy: Policy) -> int:
+    devices = (
+        db.execute(
+            select(Device).where(Device.child_id == child_id, Device.is_revoked.is_(False))
+        )
+        .scalars()
+        .all()
+    )
+    pushed = 0
+    for dev in devices:
+        ok = await ws_manager.push_command(
+            dev.id,
+            {
+                "type": "policy_updated",
+                "policy_id": policy.id,
+                "child_id": child_id,
+                "policy_version": policy.policy_version,
+                "updated_at": policy.updated_at.isoformat(),
+            },
+        )
+        if ok:
+            pushed += 1
+    return pushed
+
+
+@router.post("/{child_id}/pause")
+async def pause_controls_for_2h(
+    child_id: int,
+    request: Request,
+    hours: int = Query(default=2, ge=1, le=12),
+    user: User = Depends(require_roles(["parent", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict:
+    """F4 (CO THI TOT): Parent Pause mode — suspend all enforcement for 2 hours and log to AuditLog."""
+    child = get_owned_child_or_404(db, user, child_id)
+    policy = db.execute(select(Policy).where(Policy.child_id == child.id)).scalar_one_or_none()
+    if policy is None:
+        policy = create_default_policy(db, child_id=child.id, parent_id=child.parent_id)
+
+    extras = get_or_create_policy_extras(db, child.id)
+    pause_until = utcnow() + timedelta(hours=hours)
+    extras.parent_pause_until = pause_until
+    policy.policy_version += 1
+    sign_and_persist_policy(policy, db)
+
+    record_audit_log(
+        db,
+        parent_id=child.parent_id,
+        child_id=child.id,
+        actor=user,
+        action="policy.parent_pause",
+        resource_type="policy",
+        resource_id=str(policy.id),
+        source_ip=get_client_ip(request),
+        new_value={"hours": hours, "parent_pause_until": pause_until.isoformat()},
+    )
+    db.commit()
+    db.refresh(policy)
+    await _push_policy_update_ws(db, child.id, policy)
+    return {
+        "status": "paused",
+        "child_id": child.id,
+        "policy_version": policy.policy_version,
+        "parent_pause_until": pause_until.isoformat(),
+    }
+
+
+@router.post("/{child_id}/resume")
+async def resume_controls_now(
+    child_id: int,
+    request: Request,
+    user: User = Depends(require_roles(["parent", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict:
+    """End Parent Pause mode immediately and resume enforcement."""
+    child = get_owned_child_or_404(db, user, child_id)
+    policy = db.execute(select(Policy).where(Policy.child_id == child.id)).scalar_one_or_none()
+    if policy is None:
+        policy = create_default_policy(db, child_id=child.id, parent_id=child.parent_id)
+
+    extras = get_or_create_policy_extras(db, child.id)
+    extras.parent_pause_until = None
+    policy.policy_version += 1
+    sign_and_persist_policy(policy, db)
+
+    record_audit_log(
+        db,
+        parent_id=child.parent_id,
+        child_id=child.id,
+        actor=user,
+        action="policy.parent_resume",
+        resource_type="policy",
+        resource_id=str(policy.id),
+        source_ip=get_client_ip(request),
+        new_value={"resumed": True},
+    )
+    db.commit()
+    db.refresh(policy)
+    await _push_policy_update_ws(db, child.id, policy)
+    return {
+        "status": "active",
+        "child_id": child.id,
+        "policy_version": policy.policy_version,
+    }

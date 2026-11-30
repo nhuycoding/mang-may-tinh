@@ -25,6 +25,8 @@ class AgentConfig:
     tray_watchdog_timeout_sec: int = 90
     idle_threshold_sec: int = 300
     clock_skew_threshold_sec: int = 120
+    eye_break_interval_sec: int = 1200
+    dns_guard_interval_sec: int = 10
     dry_run: bool = False
 
     @classmethod
@@ -41,5 +43,7 @@ class AgentConfig:
             upstream_dns_host=os.environ.get("OGK_UPSTREAM_DNS", "1.1.1.1"),
             heartbeat_interval_sec=int(os.environ.get("OGK_HEARTBEAT_SEC", "60")),
             tray_watchdog_timeout_sec=int(os.environ.get("OGK_TRAY_WATCHDOG_SEC", "90")),
+            eye_break_interval_sec=int(os.environ.get("OGK_EYE_BREAK_SEC", "1200")),
+            dns_guard_interval_sec=int(os.environ.get("OGK_DNS_GUARD_SEC", "10")),
             dry_run=env_dry_run if dry_run is None else bool(dry_run),
         )

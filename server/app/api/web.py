@@ -43,6 +43,8 @@ def format_vn_time(value: datetime | str | None, fmt: str = "%Y-%m-%d %H:%M:%S")
 
 _ACTION_LABELS: dict[str, tuple[str, str]] = {
     "policy.update": ("Cập nhật quy tắc", "Updated family policy"),
+    "policy.parent_pause": ("Tạm nghỉ kiểm soát", "Parent Pause (2h)"),
+    "policy.parent_resume": ("Bật lại kiểm soát", "Resumed controls"),
     "command.lock_now": ("Khóa máy ngay", "Locked device"),
     "command.unlock": ("Mở khóa máy", "Unlocked device"),
     "command.add_15_mins": ("Cộng thêm giờ", "Added extra time"),
@@ -107,6 +109,16 @@ def human_audit_summary(action: str | None, new_value_json: str | None, lang: st
             return " · ".join(parts)
         return "Updated screen-time, app, or website rules" if is_en else "Đã cập nhật giới hạn giờ, ứng dụng hoặc trang web"
 
+    if act == "policy.parent_pause":
+        hrs = data.get("hours", 2)
+        until_str = format_vn_time(data.get("parent_pause_until"), "%H:%M (UTC+7)")
+        return (
+            f"Paused all controls for {hrs}h (until {until_str})"
+            if is_en
+            else f"Tạm dừng toàn bộ kiểm soát trong {hrs} giờ (đến {until_str})"
+        )
+    if act == "policy.parent_resume":
+        return "Resumed family safety controls early" if is_en else "Đã bật lại toàn bộ quy tắc kiểm soát sớm"
     if act == "command.lock_now":
         return "Parent sent an immediate lock command" if is_en else "Phụ huynh đã gửi lệnh khóa máy ngay lập tức"
     if act == "command.unlock":

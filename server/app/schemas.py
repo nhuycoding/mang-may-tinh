@@ -139,6 +139,7 @@ class PolicyUpdateRequest(BaseModel):
     offline_expiry_days: int | None = Field(default=None, ge=1, le=30)
     offline_expiry_mode: Literal["fail_closed", "fail_open"] | None = None
     safesearch_enabled: bool | None = None
+    eye_break_enabled: bool | None = None
     blocked_categories: list[str] | None = None
     allowed_domains: list[str] | None = None
     blocked_domains: list[str] | None = None

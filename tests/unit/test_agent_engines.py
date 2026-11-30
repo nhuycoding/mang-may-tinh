@@ -290,3 +290,49 @@ def test_agent_dry_run_mode_uses_simulated_overlay_instead_of_lock_workstation(t
     core_prod = agent_core_mod.AgentCore(cfg_prod, enable_dns=False, enable_tray_watchdog=False)
     core_prod._trigger_workstation_lock("Locked remotely by parent.")
     assert len(real_lock_calls) == 1
+
+
+def test_dns_proxy_blocks_doh_endpoints_and_bypasses_when_parent_paused():
+    resolver = OGKDNSResolver()
+    resolver.update_policy({"blocked_domains": ["blocked-test-01.example"], "safesearch_enabled": True})
+
+    for doh_host in ("dns.google", "cloudflare-dns.com", "dns.quad9.net", "use-application-dns.net"):
+        reply = resolver.resolve(DNSRecord.question(doh_host, "A"))
+        assert reply.header.rcode == RCODE.NXDOMAIN
+
+    # When Parent Pause is active, DNS blocking and DoH blocking are suspended
+    resolver.set_parent_paused(True)
+    resolver._forward_upstream = lambda req: req.reply()  # type: ignore[method-assign]
+    r_unblocked = resolver.resolve(DNSRecord.question("blocked-test-01.example", "A"))
+    assert r_unblocked.header.rcode == RCODE.NOERROR
+
+
+def test_screentime_eye_break_20_20_20_and_parent_pause():
+    mono = [100.0]
+    wall = [datetime(2026, 11, 19, 10, 0, 0, tzinfo=timezone.utc)]
+    eng = ScreenTimeEngine(
+        monotonic_fn=lambda: mono[0],
+        wall_time_fn=lambda: wall[0],
+        idle_sec_fn=lambda: 0.0,
+        locked_fn=lambda: False,
+        eye_break_interval_sec=1200,
+    )
+    eng.anchor_server_time(wall[0])
+
+    # Active 20 minutes -> triggers 20-20-20 eye break reminder
+    pol = _base_policy(weekday_quota_sec=3600, eye_break_enabled=True)
+    mono[0] += 1200.0
+    wall[0] += timedelta(seconds=1200)
+    res_eye = eng.tick(pol)
+    assert res_eye.eye_break_due is True
+
+    # Parent Pause active for 2h -> quota does not advance and never locks even with 0 quota
+    pause_until = (wall[0] + timedelta(hours=2)).isoformat()
+    pol_paused = _base_policy(weekday_quota_sec=60, parent_pause_until=pause_until)
+    prev_used = eng.used_sec
+    mono[0] += 120.0
+    wall[0] += timedelta(seconds=120)
+    res_paused = eng.tick(pol_paused)
+    assert res_paused.is_parent_paused is True
+    assert res_paused.should_lock is False
+    assert eng.used_sec == prev_used
