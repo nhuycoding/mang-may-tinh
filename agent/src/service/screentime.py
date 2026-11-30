@@ -492,31 +492,31 @@ class ScreenTimeEngine:
         policy_payload: dict[str, Any],
         active_app: str | None,
         delta_sec: float,
+        active_sha256: str = "",
     ) -> list[dict[str, Any]]:
-        """F1 (NEN CO): Advance independent per-group counters and return exhausted app block rules."""
+        """F1 (NEN CO): Advance independent per-group counters (matching name OR SHA-256) and return block rules."""
         groups = policy_payload.get("app_group_budgets") or []
         if not groups or self.is_paused or self.is_locked or self.is_idle:
             return []
 
         active_lower = active_app.strip().lower() if active_app else ""
+        sha_lower = active_sha256.strip().lower() if active_sha256 else ""
         exhausted_rules: list[dict[str, Any]] = []
         for grp in groups:
             gname = str(grp.get("name") or "").strip()
             apps = [str(a).strip().lower() for a in (grp.get("apps") or []) if str(a).strip()]
+            hashes = [str(h).strip().lower() for h in (grp.get("app_hashes") or []) if str(h).strip()]
             limit_sec = int(grp.get("daily_limit_sec", 0))
-            if not gname or not apps:
+            if not gname or (not apps and not hashes):
                 continue
-            if active_lower and active_lower in apps:
+            matched = (active_lower and active_lower in apps) or (sha_lower and sha_lower in hashes)
+            if matched:
                 self.group_used_sec[gname] = self.group_used_sec.get(gname, 0.0) + max(0.0, delta_sec)
             if limit_sec > 0 and self.group_used_sec.get(gname, 0.0) >= limit_sec:
                 limit_min = round(limit_sec / 60)
+                reason = f"Group '{gname}' daily budget ({limit_min}m) reached."
                 for app_exe in apps:
-                    exhausted_rules.append(
-                        {
-                            "name": app_exe,
-                            "sha256": "",
-                            "action": "block",
-                            "reason": f"Group '{gname}' daily budget ({limit_min}m) reached.",
-                        }
-                    )
+                    exhausted_rules.append({"name": app_exe, "sha256": "", "action": "block", "reason": reason})
+                for h_val in hashes:
+                    exhausted_rules.append({"name": "", "sha256": h_val, "action": "block", "reason": reason})
         return exhausted_rules

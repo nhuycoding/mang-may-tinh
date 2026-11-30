@@ -69,14 +69,22 @@ def build_policy_payload(policy: Policy, db: Session | None = None) -> dict[str,
             .all()
         )
         for br in budget_rows:
+            apps_list: list[str] = []
+            hashes_list: list[str] = []
             try:
-                apps_list = [str(a).strip().lower() for a in json.loads(br.apps_json) if str(a).strip()]
+                parsed = json.loads(br.apps_json)
+                if isinstance(parsed, dict):
+                    apps_list = [str(a).strip().lower() for a in parsed.get("apps", []) if str(a).strip()]
+                    hashes_list = [str(h).strip().lower() for h in parsed.get("hashes", []) if str(h).strip()]
+                elif isinstance(parsed, list):
+                    apps_list = [str(a).strip().lower() for a in parsed if str(a).strip()]
             except Exception:
-                apps_list = []
+                pass
             app_group_budgets.append(
                 {
                     "name": br.group_name,
                     "apps": apps_list,
+                    "app_hashes": hashes_list,
                     "daily_limit_sec": int(br.daily_limit_sec),
                 }
             )

@@ -194,13 +194,18 @@ async def update_child_policy(
         db.execute(delete(AppGroupBudget).where(AppGroupBudget.child_id == child.id))
         for grp in body.app_group_budgets:
             clean_apps = sorted({a.strip().lower() for a in grp.apps if a.strip()})
-            if not grp.name.strip() or not clean_apps:
+            clean_hashes = sorted({
+                h.strip().lower() for h in grp.app_hashes
+                if h.strip() and len(h.strip()) == 64
+            })
+            if not grp.name.strip() or (not clean_apps and not clean_hashes):
                 continue
+            stored = {"apps": clean_apps, "hashes": clean_hashes} if clean_hashes else clean_apps
             db.add(
                 AppGroupBudget(
                     child_id=child.id,
                     group_name=grp.name.strip(),
-                    apps_json=json.dumps(clean_apps, separators=(",", ":")),
+                    apps_json=json.dumps(stored, separators=(",", ":")),
                     daily_limit_sec=int(grp.daily_limit_sec),
                 )
             )

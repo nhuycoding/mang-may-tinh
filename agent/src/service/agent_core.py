@@ -221,7 +221,12 @@ class AgentCore:
             app_rules = list(self._policy_payload.get("app_rules", []))
             payload_copy = dict(self._policy_payload)
             policy_id = self._policy_id
-        group_block_rules = self.screentime.tick_app_groups(payload_copy, self.app_controller._active_app, 0.0)
+        group_block_rules = self.screentime.tick_app_groups(
+            payload_copy,
+            self.app_controller._active_app,
+            0.0,
+            self.app_controller._active_app_sha256,
+        )
         combined_rules = app_rules + group_block_rules
         if not combined_rules:
             return
@@ -764,7 +769,12 @@ class AgentCore:
             # Advance independent per-group app budgets (F1 NEN CO)
             with self._policy_lock:
                 payload_grp = dict(self._policy_payload)
-            self.screentime.tick_app_groups(payload_grp, self.app_controller._active_app, 1.5)
+            self.screentime.tick_app_groups(
+                payload_grp,
+                self.app_controller._active_app,
+                1.5,
+                self.app_controller._active_app_sha256,
+            )
             if self.screentime.group_used_sec:
                 self.repo.save_app_group_usage(self.screentime.usage_date, self.screentime.group_used_sec)
 

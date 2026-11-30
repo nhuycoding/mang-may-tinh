@@ -147,6 +147,7 @@ class AppRule(BaseModel):
 class AppGroupBudgetIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     apps: list[str] = Field(default_factory=list)
+    app_hashes: list[str] = Field(default_factory=list)
     daily_limit_sec: int = Field(default=0, ge=0, le=86400)
 
 

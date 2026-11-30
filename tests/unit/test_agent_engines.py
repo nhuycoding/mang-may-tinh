@@ -347,8 +347,8 @@ def test_screentime_app_group_budgets_independent_counters():
     )
     pol = _base_policy(
         app_group_budgets=[
-            {"name": "Study", "apps": ["code.exe", "winword.exe"], "daily_limit_sec": 0},
-            {"name": "Games", "apps": ["game.exe"], "daily_limit_sec": 2700},
+            {"name": "Study", "apps": ["code.exe", "winword.exe"], "app_hashes": [], "daily_limit_sec": 0},
+            {"name": "Games", "apps": ["game.exe"], "app_hashes": ["a" * 64], "daily_limit_sec": 2700},
         ]
     )
     # 3000s of Study -> unlimited (never blocks)
@@ -356,7 +356,7 @@ def test_screentime_app_group_budgets_independent_counters():
     assert eng.group_used_sec["Study"] == 3000.0
     assert eng.group_used_sec.get("Games", 0.0) == 0.0
 
-    # 2700s (45m) of Games -> exhausts Games group ONLY, leaving Study unblocked
-    rules = eng.tick_app_groups(pol, "game.exe", 2700.0)
-    assert len(rules) == 1
-    assert rules[0]["name"] == "game.exe" and rules[0]["action"] == "block"
+    # 2700s (45m) of renamed game.exe matched by SHA-256 -> exhausts Games group ONLY
+    rules = eng.tick_app_groups(pol, "renamed_study.exe", 2700.0, active_sha256="a" * 64)
+    assert any(r["name"] == "game.exe" and r["action"] == "block" for r in rules)
+    assert any(r["sha256"] == "a" * 64 and r["action"] == "block" for r in rules)

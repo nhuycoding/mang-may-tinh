@@ -801,6 +801,34 @@ function addAppRuleRow() {
   renderAppRules();
 }
 
+async function addGroupExeSha256(idx, inputEl) {
+  const files = Array.from(inputEl.files || []);
+  if (files.length === 0) return;
+  if (!window.crypto || !window.crypto.subtle) {
+    showToast(tr("pol_sha_unsupported"), "error");
+    return;
+  }
+  try {
+    const apps = new Set((APP_GROUP_BUDGETS[idx].apps || []).map(s => s.trim().toLowerCase()).filter(Boolean));
+    const hashes = new Set((APP_GROUP_BUDGETS[idx].app_hashes || []).map(s => s.trim().toLowerCase()).filter(Boolean));
+    for (const file of files) {
+      const buf = await file.arrayBuffer();
+      const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+      const hex = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("");
+      apps.add(file.name.toLowerCase());
+      hashes.add(hex);
+    }
+    APP_GROUP_BUDGETS[idx].apps = Array.from(apps);
+    APP_GROUP_BUDGETS[idx].app_hashes = Array.from(hashes);
+    renderAppGroups();
+    showToast(`${tr("pol_sha_computed")} ${files.map(f => f.name).join(", ")}`, "success");
+  } catch (err) {
+    showToast(err.message || "Error hashing file", "error");
+  } finally {
+    inputEl.value = "";
+  }
+}
+
 function renderAppGroups() {
   const list = document.getElementById("app-groups-list");
   if (!list) return;
@@ -808,23 +836,33 @@ function renderAppGroups() {
     list.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400">${tr("grp_empty")}</p>`;
     return;
   }
-  list.innerHTML = APP_GROUP_BUDGETS.map((g, idx) => `
+  list.innerHTML = APP_GROUP_BUDGETS.map((g, idx) => {
+    const hashCount = (g.app_hashes || []).length;
+    return `
     <div class="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 items-center">
       <input value="${g.name || ''}" onchange="APP_GROUP_BUDGETS[${idx}].name=this.value" placeholder="${tr('grp_name_ph')}"
              class="md:col-span-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
-      <input value="${(g.apps || []).join(', ')}" onchange="APP_GROUP_BUDGETS[${idx}].apps=this.value.split(',').map(s=>s.trim()).filter(Boolean)" placeholder="${tr('grp_apps_ph')}"
-             class="md:col-span-6 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono" />
+      <div class="md:col-span-6 flex items-center gap-1.5 min-w-0">
+        <input value="${(g.apps || []).join(', ')}" onchange="APP_GROUP_BUDGETS[${idx}].apps=this.value.split(',').map(s=>s.trim()).filter(Boolean)" placeholder="${tr('grp_apps_ph')}"
+               class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono" />
+        ${hashCount > 0 ? `<span class="shrink-0 px-2 py-1 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">${hashCount} SHA-256</span>` : ''}
+        <label class="shrink-0 cursor-pointer px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200 dark:border-indigo-700 whitespace-nowrap">
+          ${tr('pol_pick_exe')}
+          <input type="file" accept=".exe,.bat,.cmd,.msi" multiple class="hidden" onchange="addGroupExeSha256(${idx}, this)" />
+        </label>
+      </div>
       <input type="number" min="0" max="1440" value="${Math.round((g.daily_limit_sec || 0) / 60)}"
              onchange="APP_GROUP_BUDGETS[${idx}].daily_limit_sec=(parseInt(this.value,10)||0)*60" placeholder="${tr('grp_limit_ph')}"
              class="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
       <button type="button" onclick="APP_GROUP_BUDGETS.splice(${idx}, 1); renderAppGroups();"
               class="md:col-span-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">${tr('pol_rule_remove')}</button>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 function addAppGroupRow() {
-  APP_GROUP_BUDGETS.push({ name: "", apps: [], daily_limit_sec: 2700 });
+  APP_GROUP_BUDGETS.push({ name: "", apps: [], app_hashes: [], daily_limit_sec: 2700 });
   renderAppGroups();
 }
 
@@ -857,7 +895,7 @@ if (policyForm) {
       blocked_domains: blockedDomains,
       allowed_domains: allowedDomains,
       app_rules: cleanRules,
-      app_group_budgets: APP_GROUP_BUDGETS.filter(g => g.name && g.name.trim() && (g.apps || []).length > 0),
+      app_group_budgets: APP_GROUP_BUDGETS.filter(g => g.name && g.name.trim() && ((g.apps || []).length > 0 || (g.app_hashes || []).length > 0)),
     };
 
     try {

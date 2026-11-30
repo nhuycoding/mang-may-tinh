@@ -150,12 +150,31 @@ class AppController:
         self._friendly_names: dict[str, str] = {}
         # Active foreground application session tracking
         self._active_app: str | None = None
+        self._active_app_sha256: str = ""
         self._active_started_mono: float = 0.0
         self._last_flush_mono: float = 0.0
 
     def get_discovered_friendly_names(self) -> dict[str, str]:
         """Return discovered `{process_name_lower: FileDescription}` map."""
         return dict(self._friendly_names)
+
+    def _get_foreground_sha256(self, process_name: str) -> str:
+        """Best-effort SHA-256 of the active foreground window's executable (cached)."""
+        if sys.platform != "win32":
+            return ""
+        try:
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return ""
+            pid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value <= 4:
+                return ""
+            exe_path = psutil.Process(pid.value).exe()
+            return self.get_cached_sha256(exe_path) if exe_path else ""
+        except Exception:
+            return ""
 
     def track_foreground_app(
         self,
@@ -170,16 +189,20 @@ class AppController:
         events: list[AppUsageEvent] = []
         if is_paused:
             current = None
+            self._active_app_sha256 = ""
         elif foreground_fn is not None:
             current = foreground_fn()
+            self._active_app_sha256 = ""
         else:
             info = get_foreground_process_info()
             if info is not None:
                 current, friendly = info
                 if friendly and current.lower() not in self._friendly_names:
                     self._friendly_names[current.lower()] = friendly
+                self._active_app_sha256 = self._get_foreground_sha256(current)
             else:
                 current = None
+                self._active_app_sha256 = ""
 
         if current != self._active_app:
             if self._active_app is not None:
