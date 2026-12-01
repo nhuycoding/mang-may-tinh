@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not $SkipAuth) {
-    Write-Host "[OGK] 0. Verifying Parent Password with OGK-Server (F4 Safe Uninstall)..." -ForegroundColor Yellow
+    Write-Host "[OGK] 0. Verifying Parent Password with OGK-Server..." -ForegroundColor Yellow
     Push-Location $ProjectRoot
     try {
         & $PythonExe -m agent.scripts.safe_uninstall
@@ -38,8 +38,18 @@ Get-NetAdapter | Where-Object { $_.Status -eq "Up" } | ForEach-Object {
     Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses
 }
 
-Write-Host "[OGK] 2. Stopping and removing OGKAgent Windows Service..." -ForegroundColor Cyan
+Write-Host "[OGK] 2. Stopping and removing OGKAgent Windows Service & running Agent/Tray processes..." -ForegroundColor Cyan
 Stop-Service -Name "OGKAgent" -Force -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object {
+        $_.CommandLine -and (
+            $_.CommandLine -match "agent\.src\.service\.agent_core" -or
+            $_.CommandLine -match "agent\.src\.tray\.tray_app"
+        )
+    } |
+    ForEach-Object {
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
 Push-Location $ProjectRoot
 try {
     & $PythonExe -m agent.src.service.windows_service remove
