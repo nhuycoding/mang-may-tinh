@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from datetime import timezone
+from server.app.crypto import decrypt_field
 from server.app.database import SessionLocal, get_db
 from server.app.models import (
     Child,
@@ -641,7 +642,8 @@ async def send_family_chat_message(
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
     sender_role = "parent" if user.role in ("parent", "admin") else "child"
-    sender_name = user.display_name or ("Ba mẹ" if sender_role == "parent" else child.name)
+    child_display = decrypt_field(child.name_encrypted) or "Con"
+    sender_name = user.display_name or ("Ba mẹ" if sender_role == "parent" else child_display)
     msg = FamilyMessage(
         parent_id=child.parent_id,
         child_id=child.id,
@@ -707,11 +709,12 @@ def send_family_chat_from_agent(
     text = body.content.strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
+    child_display = decrypt_field(child.name_encrypted) or device.device_name or "Bé"
     msg = FamilyMessage(
         parent_id=device.parent_id,
         child_id=device.child_id,
         sender_role="child",
-        sender_name=child.name or device.device_name or "Bé",
+        sender_name=child_display,
         content=text,
     )
     db.add(msg)

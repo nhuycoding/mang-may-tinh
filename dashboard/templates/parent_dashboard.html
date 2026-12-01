@@ -210,24 +210,6 @@
       </div>
     </div>
 
-    <!-- Family Chat (Parent <-> Child) -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
-      <div>
-        <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.chat_title }}</h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_desc }}</p>
-      </div>
-      <div id="family-chat-box" class="h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 text-sm">
-        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_empty }}</p>
-      </div>
-      <form id="family-chat-form" class="flex gap-2">
-        <input id="family-chat-input" type="text" maxlength="1000" required placeholder="{{ t.chat_placeholder }}"
-               class="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
-        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0">
-          {{ t.chat_send }}
-        </button>
-      </form>
-    </div>
-
     <!-- Top 10 Apps & Top 10 Domains -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
@@ -627,6 +609,38 @@
         {{ t.wipe_btn }}
       </button>
     </div>
+  </div>
+
+  <!-- Floating Family Chat Bubble & Popup -->
+  <div id="family-chat-widget" class="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
+    <div id="family-chat-popup" class="hidden w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col">
+      <div class="flex items-center justify-between px-4 py-3 bg-indigo-600 text-white">
+        <div>
+          <h3 class="text-sm font-bold leading-tight">{{ t.chat_title }} — {{ selected_child.name }}</h3>
+          <p class="text-[11px] text-indigo-100 leading-tight mt-0.5">{{ t.chat_desc }}</p>
+        </div>
+        <button type="button" onclick="toggleFamilyChat(false)" class="p-1 rounded-lg hover:bg-indigo-500 text-white text-lg leading-none" aria-label="Close">×</button>
+      </div>
+      <div id="family-chat-box" class="h-72 overflow-y-auto bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 text-sm">
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_empty }}</p>
+      </div>
+      <form id="family-chat-form" class="flex gap-2 p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <input id="family-chat-input" type="text" maxlength="1000" required placeholder="{{ t.chat_placeholder }}"
+               class="flex-1 min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm" />
+        <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0">
+          {{ t.chat_send }}
+        </button>
+      </form>
+    </div>
+
+    <button type="button" onclick="toggleFamilyChat()"
+            class="relative flex items-center gap-2 px-4 py-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/30 transition transform hover:scale-105">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+      </svg>
+      <span class="text-sm font-semibold">{{ t.chat_title }}</span>
+      <span id="chat-unread-badge" class="hidden absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center">!</span>
+    </button>
   </div>
   {% endif %}
 </div>
@@ -1106,11 +1120,37 @@ function renderFamilyChat(messages) {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+let lastSeenChatId = 0;
+
+function toggleFamilyChat(forceState) {
+  const popup = document.getElementById("family-chat-popup");
+  const badge = document.getElementById("chat-unread-badge");
+  if (!popup) return;
+  const shouldOpen = typeof forceState === "boolean" ? forceState : popup.classList.contains("hidden");
+  popup.classList.toggle("hidden", !shouldOpen);
+  if (shouldOpen) {
+    if (badge) badge.classList.add("hidden");
+    const box = document.getElementById("family-chat-box");
+    if (box) box.scrollTop = box.scrollHeight;
+    const inp = document.getElementById("family-chat-input");
+    if (inp) inp.focus();
+  }
+}
+
 async function loadFamilyChat() {
   if (!SELECTED_CHILD_ID) return;
   try {
     const msgs = await apiFetch(`/commands/chat/${SELECTED_CHILD_ID}`);
     renderFamilyChat(msgs);
+    if (msgs && msgs.length > 0) {
+      const latest = msgs[msgs.length - 1];
+      const popup = document.getElementById("family-chat-popup");
+      const badge = document.getElementById("chat-unread-badge");
+      if (lastSeenChatId !== 0 && latest.id > lastSeenChatId && latest.sender_role === "child" && popup && popup.classList.contains("hidden")) {
+        if (badge) badge.classList.remove("hidden");
+      }
+      lastSeenChatId = latest.id;
+    }
   } catch (_) {}
 }
 

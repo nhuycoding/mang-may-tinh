@@ -193,7 +193,8 @@ class OGKTrayApp:
 
             win = tk.Tk()
             win.title(self._t("chat_win_title"))
-            win.geometry("500x480")
+            win.geometry("480x460")
+            win.minsize(400, 360)
             win.configure(bg="#f8fafc")
 
             tk.Label(
@@ -203,7 +204,7 @@ class OGKTrayApp:
                 bg="#f8fafc",
                 fg="#0f172a",
                 pady=8,
-            ).pack(fill=tk.X)
+            ).pack(side=tk.TOP, fill=tk.X)
 
             tk.Label(
                 win,
@@ -211,11 +212,18 @@ class OGKTrayApp:
                 font=("Segoe UI", 9),
                 bg="#f8fafc",
                 fg="#475569",
-            ).pack(fill=tk.X, padx=12, pady=(0, 6))
+            ).pack(side=tk.TOP, fill=tk.X, padx=12, pady=(0, 6))
+
+            bottom = tk.Frame(win, bg="#f8fafc")
+            bottom.pack(side=tk.BOTTOM, fill=tk.X, padx=12, pady=(4, 12))
+
+            entry = tk.Entry(bottom, font=("Segoe UI", 10))
+            entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5)
 
             box = scrolledtext.ScrolledText(
                 win,
                 wrap=tk.WORD,
+                height=14,
                 font=("Segoe UI", 10),
                 padx=10,
                 pady=10,
@@ -224,12 +232,6 @@ class OGKTrayApp:
                 state=tk.DISABLED,
             )
             box.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
-
-            bottom = tk.Frame(win, bg="#f8fafc")
-            bottom.pack(fill=tk.X, padx=12, pady=(4, 12))
-
-            entry = tk.Entry(bottom, font=("Segoe UI", 10))
-            entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5)
 
             closed_flag = {"closed": False}
 
