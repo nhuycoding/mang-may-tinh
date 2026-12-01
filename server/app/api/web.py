@@ -26,6 +26,7 @@ from server.app.models import (
     User,
     UserTotp,
     WebSession,
+    WebsiteUnblockRequest,
     utcnow,
 )
 from server.app.security import SESSION_COOKIE_NAME, _as_utc, is_child_role
@@ -70,6 +71,8 @@ _ACTION_LABELS: dict[str, tuple[str, str]] = {
     "task.approved": ("Duyệt nhiệm vụ thưởng", "Approved reward task"),
     "task.rejected": ("Từ chối nhiệm vụ", "Rejected reward task"),
     "task.delete": ("Xóa / hủy nhiệm vụ", "Deleted / cancelled reward task"),
+    "web.unblock_approved": ("Cho phép mở trang web", "Approved website unblock"),
+    "web.unblock_denied": ("Từ chối mở trang web", "Denied website unblock"),
     "agent.uninstall_authorized": ("Xác thực gỡ Agent", "Authorized uninstall"),
     "auth.totp_enabled": ("Bật bảo mật 2 lớp", "Enabled 2FA (TOTP)"),
     "auth.totp_disabled": ("Tắt bảo mật 2 lớp", "Disabled 2FA (TOTP)"),
@@ -293,6 +296,7 @@ def parent_dashboard_page(
         "policy": None,
         "policy_payload": None,
         "extensions": [],
+        "unblock_requests": [],
         "reward_tasks": [],
         "totp_enabled": bool(totp_row is not None and totp_row.enabled),
         "audit_logs": [],
@@ -341,6 +345,16 @@ def parent_dashboard_page(
                 select(RewardTask)
                 .where(RewardTask.child_id == selected_child_obj.id)
                 .order_by(RewardTask.created_at.desc())
+                .limit(20)
+            )
+            .scalars()
+            .all()
+        )
+        context["unblock_requests"] = (
+            db.execute(
+                select(WebsiteUnblockRequest)
+                .where(WebsiteUnblockRequest.child_id == selected_child_obj.id)
+                .order_by(WebsiteUnblockRequest.created_at.desc())
                 .limit(20)
             )
             .scalars()

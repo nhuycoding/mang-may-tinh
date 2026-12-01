@@ -98,6 +98,8 @@ class OGKTrayApp:
         self._last_rem_min: float = 0.0
         self._unread_chat_count: int = 0
         self._icon_has_unread: bool = False
+        self._last_blocked_domain: str = ""
+        self._active_block_domains: set[str] = set()
         self._remaining_text: str = tray_t(self.lang, "connecting")
         self._icon: pystray.Icon | None = None
         self._popup_lock = threading.Lock()
@@ -180,6 +182,137 @@ class OGKTrayApp:
                 self._show_popup(self._t("req_sent_title"), status_msg, "info")
             except Exception as exc:
                 self._show_popup(self._t("err_title"), self._t("err_send", err=exc), "error")
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _open_block_page_window(self, domain: str = "") -> None:
+        """Open a friendly Block Page dialog with a 'Xin mở trang này' button."""
+        target_domain = (domain or self._last_blocked_domain or "").strip()
+        if target_domain:
+            with self._popup_lock:
+                if target_domain in self._active_block_domains:
+                    return
+                self._active_block_domains.add(target_domain)
+
+        def _run() -> None:
+            try:
+                win = tk.Tk()
+                win.title(self._t("block_win_title"))
+                win.geometry("460x320")
+                win.minsize(380, 290)
+                win.configure(bg="#f8fafc")
+                win.attributes("-topmost", True)
+
+                banner = tk.Frame(win, bg="#e11d48", pady=12)
+                banner.pack(fill=tk.X)
+                tk.Label(
+                    banner,
+                    text=self._t("block_win_header"),
+                    font=("Segoe UI", 13, "bold"),
+                    bg="#e11d48",
+                    fg="#ffffff",
+                ).pack()
+
+                body = tk.Frame(win, bg="#f8fafc", padx=18, pady=12)
+                body.pack(fill=tk.BOTH, expand=True)
+
+                tk.Label(
+                    body,
+                    text=self._t("block_win_desc"),
+                    font=("Segoe UI", 9),
+                    bg="#f8fafc",
+                    fg="#334155",
+                    wraplength=410,
+                    justify="left",
+                ).pack(anchor="w", pady=(0, 10))
+
+                tk.Label(
+                    body,
+                    text=self._t("block_domain_lbl"),
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#f8fafc",
+                    fg="#0f172a",
+                ).pack(anchor="w")
+                domain_entry = tk.Entry(body, font=("Segoe UI", 10, "bold"), fg="#be123c")
+                domain_entry.insert(0, target_domain)
+                domain_entry.pack(fill=tk.X, pady=(2, 8), ipady=3)
+
+                tk.Label(
+                    body,
+                    text=self._t("block_reason_lbl"),
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#f8fafc",
+                    fg="#0f172a",
+                ).pack(anchor="w")
+                reason_entry = tk.Entry(body, font=("Segoe UI", 10))
+                reason_entry.pack(fill=tk.X, pady=(2, 12), ipady=3)
+
+                btns = tk.Frame(body, bg="#f8fafc")
+                btns.pack(fill=tk.X)
+
+                def _submit() -> None:
+                    d_val = domain_entry.get().strip().lower()
+                    r_val = reason_entry.get().strip()
+                    if not d_val or "." not in d_val:
+                        messagebox.showwarning(self._t("err_title"), self._t("block_err_empty"), parent=win)
+                        return
+                    send_btn.configure(state=tk.DISABLED)
+
+                    def _post() -> None:
+                        try:
+                            res = self._ipc_post("/ipc/request-unblock", {"domain": d_val, "reason": r_val})
+                            if res.get("status") == "sent":
+                                win.after(0, win.destroy)
+                                self._show_popup(
+                                    self._t("block_sent_title"),
+                                    self._t("block_sent_ok", domain=d_val),
+                                    "info",
+                                )
+                            else:
+                                err = res.get("detail", "Unknown error")
+                                win.after(0, lambda: send_btn.configure(state=tk.NORMAL))
+                                self._show_popup(self._t("err_title"), self._t("err_send", err=err), "error")
+                        except Exception as exc:
+                            win.after(0, lambda: send_btn.configure(state=tk.NORMAL))
+                            self._show_popup(self._t("err_title"), self._t("err_send", err=exc), "error")
+
+                    threading.Thread(target=_post, daemon=True).start()
+
+                send_btn = tk.Button(
+                    btns,
+                    text=self._t("block_send_btn"),
+                    command=_submit,
+                    bg="#4f46e5",
+                    fg="#ffffff",
+                    activebackground="#4338ca",
+                    activeforeground="#ffffff",
+                    font=("Segoe UI", 9, "bold"),
+                    relief=tk.FLAT,
+                    padx=14,
+                    pady=6,
+                    cursor="hand2",
+                )
+                send_btn.pack(side=tk.LEFT)
+
+                tk.Button(
+                    btns,
+                    text=self._t("block_close_btn"),
+                    command=win.destroy,
+                    bg="#e2e8f0",
+                    fg="#0f172a",
+                    font=("Segoe UI", 9),
+                    relief=tk.FLAT,
+                    padx=12,
+                    pady=6,
+                    cursor="hand2",
+                ).pack(side=tk.RIGHT)
+
+                reason_entry.focus_set()
+                win.mainloop()
+            finally:
+                if target_domain:
+                    with self._popup_lock:
+                        self._active_block_domains.discard(target_domain)
 
         threading.Thread(target=_run, daemon=True).start()
 
@@ -603,6 +736,7 @@ class OGKTrayApp:
                 rem_sec = int(st.get("remaining_seconds", st.get("remaining_sec", 0)))
                 self._last_rem_min = round(rem_sec / 60, 1)
                 self._last_online = bool(st.get("online"))
+                self._last_blocked_domain = str(st.get("last_blocked_domain", "") or self._last_blocked_domain)
                 unread = int(st.get("unread_chat_count", 0))
                 self._unread_chat_count = unread
                 has_unread = unread > 0
@@ -616,10 +750,18 @@ class OGKTrayApp:
                     self._icon.title = self._remaining_text
 
                 for notif in st.get("notifications", []):
+                    raw_title = notif.get("title", "Notice")
+                    raw_msg = notif.get("message", "")
+                    if raw_title == "Website Blocked":
+                        import re as _re
+                        m_dom = _re.search(r"Website '([^']+)'", raw_msg)
+                        dom = m_dom.group(1) if m_dom else self._last_blocked_domain
+                        self._open_block_page_window(dom)
+                        continue
                     t_title, t_msg = translate_notification(
                         self.lang,
-                        notif.get("title", "Notice"),
-                        notif.get("message", ""),
+                        raw_title,
+                        raw_msg,
                     )
                     self._show_popup(
                         t_title,
@@ -646,6 +788,7 @@ class OGKTrayApp:
                     ),
                     self._open_chat_window,
                 ),
+                pystray.MenuItem(lambda _item: self._t("menu_unblock_site"), lambda _i, _it: self._open_block_page_window()),
                 pystray.MenuItem(lambda _item: self._t("menu_request_time"), self._open_request_time_dialog),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_language"), self._toggle_language),
