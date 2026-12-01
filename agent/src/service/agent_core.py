@@ -94,6 +94,7 @@ class AgentCore:
         self._notifications: deque[dict[str, str]] = deque(maxlen=50)
         self._notif_lock = threading.Lock()
         self._notified_lock_reason: str | None = None
+        self._unread_chat_count: int = 0
         self._recent_domain_queries: dict[str, float] = {}
         self._recent_blocked_domains: dict[str, float] = {}
         self._domain_dedup_lock = threading.Lock()
@@ -271,6 +272,7 @@ class AgentCore:
             "is_locked": self.screentime.is_locked,
             "is_idle": self.screentime.is_idle,
             "lock_reason": self.screentime.last_lock_reason,
+            "unread_chat_count": self._unread_chat_count,
             "notifications": self._drain_notifications(),
         }
 
@@ -317,6 +319,7 @@ class AgentCore:
             return {"status": "error", "detail": str(exc)}
 
     def _ipc_get_chat(self) -> dict[str, Any]:
+        self._unread_chat_count = 0
         if not self._identity or not self.net:
             return {"messages": [], "online": False}
         try:
@@ -441,10 +444,9 @@ class AgentCore:
             self.screentime.bonus_sec = 0
             self.push_notification("Data Wiped", "Parent deleted local activity data.", "info")
         elif cmd_type == "family_chat":
-            sender = str(payload.get("sender_name", "Parent"))
             content = str(payload.get("content", "")).strip()
             if content:
-                self.push_notification("Message from Parent", f"{sender}: {content}", "info")
+                self._unread_chat_count += 1
             return
 
         if cmd_id and self._identity and self.net:

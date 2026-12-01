@@ -72,13 +72,16 @@ from agent.src.tray.i18n import load_tray_language, save_tray_language, translat
 logger = logging.getLogger("ogk.tray")
 
 
-def _create_tray_icon_image() -> Image.Image:
+def _create_tray_icon_image(has_unread: bool = False) -> Image.Image:
     """Create a visible 64x64 shield icon for the Windows System Tray."""
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle([4, 4, 60, 60], radius=14, fill=(79, 70, 229, 255))
     draw.ellipse([18, 16, 46, 44], fill=(255, 255, 255, 255))
     draw.ellipse([24, 22, 40, 38], fill=(79, 70, 229, 255))
+    if has_unread:
+        draw.ellipse([40, 2, 62, 24], fill=(255, 255, 255, 255))
+        draw.ellipse([43, 5, 59, 21], fill=(239, 68, 68, 255))
     return img
 
 
@@ -93,6 +96,8 @@ class OGKTrayApp:
         self.lang: str = load_tray_language()
         self._last_online: bool = False
         self._last_rem_min: float = 0.0
+        self._unread_chat_count: int = 0
+        self._icon_has_unread: bool = False
         self._remaining_text: str = tray_t(self.lang, "connecting")
         self._icon: pystray.Icon | None = None
         self._popup_lock = threading.Lock()
@@ -180,6 +185,11 @@ class OGKTrayApp:
 
     def _open_chat_window(self, _icon=None, _item=None) -> None:
         """Open two-way Family Chat window so the child can message parents from Tray UI."""
+        self._unread_chat_count = 0
+        if self._icon_has_unread and self._icon is not None:
+            self._icon_has_unread = False
+            self._icon.icon = _create_tray_icon_image(has_unread=False)
+
         def _run() -> None:
             try:
                 data = self._ipc_get("/ipc/chat")
@@ -593,6 +603,12 @@ class OGKTrayApp:
                 rem_sec = int(st.get("remaining_seconds", st.get("remaining_sec", 0)))
                 self._last_rem_min = round(rem_sec / 60, 1)
                 self._last_online = bool(st.get("online"))
+                unread = int(st.get("unread_chat_count", 0))
+                self._unread_chat_count = unread
+                has_unread = unread > 0
+                if has_unread != self._icon_has_unread and self._icon is not None:
+                    self._icon_has_unread = has_unread
+                    self._icon.icon = _create_tray_icon_image(has_unread=has_unread)
                 state = self._t("online") if self._last_online else self._t("offline")
                 hms = self._format_hms(rem_sec)
                 self._remaining_text = f"KidGate ({state}) — {hms}"
@@ -622,7 +638,14 @@ class OGKTrayApp:
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_today"), self._open_transparency_window),
                 pystray.MenuItem(lambda _item: self._t("menu_tasks"), self._open_tasks_window),
-                pystray.MenuItem(lambda _item: self._t("menu_chat"), self._open_chat_window),
+                pystray.MenuItem(
+                    lambda _item: (
+                        f"{self._t('menu_chat')} ({self._unread_chat_count})"
+                        if self._unread_chat_count > 0
+                        else self._t("menu_chat")
+                    ),
+                    self._open_chat_window,
+                ),
                 pystray.MenuItem(lambda _item: self._t("menu_request_time"), self._open_request_time_dialog),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_language"), self._toggle_language),
