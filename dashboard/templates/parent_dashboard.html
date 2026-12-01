@@ -973,7 +973,8 @@ async function sendUrgentCommand(deviceId, commandType) {
       method: "POST",
       body: JSON.stringify({ device_id: deviceId, command_type: commandType }),
     });
-    showToast(tr("toast_cmd_sent", { cmd: commandType }), "success");
+    const msgKey = `toast_cmd_${commandType}`;
+    showToast(I18N[msgKey] ? tr(msgKey) : tr("toast_cmd_sent"), "success");
   } catch (err) {
     showToast(err.message, "error");
   }
