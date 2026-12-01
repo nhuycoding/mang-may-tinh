@@ -743,29 +743,19 @@ async def request_child_snapshot(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active devices found.")
 
     pushed = 0
+    now = utcnow()
     for dev in devices:
-        cmd = Command(
-            device_id=dev.id,
-            issued_by_user_id=user.id,
-            command_type="take_snapshot",
-            payload_json="{}",
-            status="pending",
-        )
-        db.add(cmd)
-        db.flush()
         delivered = await ws_manager.push_command(
             dev.id,
             {
                 "type": "command",
-                "command_id": cmd.id,
+                "command_id": "",
                 "command_type": "take_snapshot",
                 "payload": {},
-                "created_at": cmd.created_at.isoformat(),
+                "created_at": now.isoformat(),
             },
         )
         if delivered:
-            cmd.status = "sent"
-            cmd.delivered_at = utcnow()
             pushed += 1
 
     record_audit_log(
