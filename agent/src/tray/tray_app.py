@@ -202,6 +202,8 @@ class OGKTrayApp:
                 win.minsize(380, 290)
                 win.configure(bg="#f8fafc")
                 win.attributes("-topmost", True)
+                win.lift()
+                win.after(150, lambda: (win.lift(), win.focus_force()))
 
                 banner = tk.Frame(win, bg="#e11d48", pady=12)
                 banner.pack(fill=tk.X)

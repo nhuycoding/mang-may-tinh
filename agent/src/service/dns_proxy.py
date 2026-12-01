@@ -242,7 +242,7 @@ class OGKDNSResolver(BaseResolver):
             if matched_block is not None:
                 reply = request.reply()
                 if self.block_mode == "zero_ip" and qtype == QTYPE.A:
-                    reply.add_answer(RR(request.q.qname, QTYPE.A, rdata=A("0.0.0.0"), ttl=60))
+                    reply.add_answer(RR(request.q.qname, QTYPE.A, rdata=A("0.0.0.0"), ttl=3))
                 else:
                     reply.header.rcode = RCODE.NXDOMAIN
                 self._emit_event(
