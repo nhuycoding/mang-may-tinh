@@ -50,6 +50,7 @@ _TRAY_ACTION_LABELS: dict[str, tuple[str, str]] = {
     "task.approved": ("Đã duyệt nhiệm vụ thưởng giờ", "Approved reward task"),
     "task.rejected": ("Đã từ chối nhiệm vụ", "Rejected reward task"),
     "task.delete": ("Đã xóa / hủy nhiệm vụ", "Deleted / cancelled reward task"),
+    "device.snapshot_requested": ("Kiểm tra màn hình nhanh", "Requested transparent screen snapshot"),
     "agent.uninstall_authorized": ("Đã xác thực gỡ cài đặt Agent", "Authorized Agent uninstall"),
     "auth.totp_enabled": ("Đã bật bảo mật 2 lớp", "Enabled 2FA"),
     "auth.totp_disabled": ("Đã tắt bảo mật 2 lớp", "Disabled 2FA"),
@@ -591,6 +592,27 @@ class OGKTrayApp:
         mins, secs = divmod(rem, 60)
         return f"{hrs:02d}:{mins:02d}:{secs:02d}"
 
+    def _capture_and_upload_snapshot(self) -> None:
+        """Capture the active desktop screen in User Session and upload via IPC."""
+        try:
+            import base64
+            import io
+            from PIL import ImageGrab
+
+            img = ImageGrab.grab()
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            max_w = 1280
+            if img.width > max_w:
+                new_h = int(img.height * (max_w / img.width))
+                img = img.resize((max_w, max(1, new_h)), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=70, optimize=True)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            self._ipc_post("/ipc/snapshot", {"image_b64": f"data:image/jpeg;base64,{b64}"})
+        except Exception as exc:
+            logger.debug("Snapshot capture/upload failed: %s", exc)
+
     def _poll_loop(self) -> None:
         hb_counter = 0
         while not self._stop_event.is_set():
@@ -614,6 +636,13 @@ class OGKTrayApp:
                 self._remaining_text = f"KidGate ({state}) — {hms}"
                 if self._icon is not None:
                     self._icon.title = self._remaining_text
+
+                if st.get("snapshot_requested"):
+                    threading.Thread(
+                        target=self._capture_and_upload_snapshot,
+                        name="ogk-snapshot",
+                        daemon=True,
+                    ).start()
 
                 for notif in st.get("notifications", []):
                     t_title, t_msg = translate_notification(

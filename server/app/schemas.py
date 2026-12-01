@@ -42,6 +42,10 @@ class FamilyMessageCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=1000)
 
 
+class DeviceSnapshotUploadRequest(BaseModel):
+    image_b64: str = Field(min_length=32, max_length=2_500_000)
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int

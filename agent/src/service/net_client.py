@@ -251,3 +251,13 @@ class AgentNetClient:
             )
             resp.raise_for_status()
             return resp.json()
+
+    def upload_snapshot(self, access_token: str, image_b64: str) -> dict[str, Any]:
+        with self._build_client() as client:
+            resp = client.post(
+                "/commands/agent/snapshot",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"image_b64": image_b64},
+            )
+            resp.raise_for_status()
+            return resp.json()

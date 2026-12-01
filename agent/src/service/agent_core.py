@@ -95,6 +95,7 @@ class AgentCore:
         self._notif_lock = threading.Lock()
         self._notified_lock_reason: str | None = None
         self._unread_chat_count: int = 0
+        self._snapshot_requested: bool = False
         self._recent_domain_queries: dict[str, float] = {}
         self._recent_blocked_domains: dict[str, float] = {}
         self._domain_dedup_lock = threading.Lock()
@@ -259,6 +260,8 @@ class AgentCore:
         ) + self.screentime.bonus_sec
         used = int(self.screentime.used_sec)
         remaining = max(0, quota - used)
+        snap_req = self._snapshot_requested
+        self._snapshot_requested = False
         return {
             "device_id": self._identity["device_id"] if self._identity else "",
             "online": self._online,
@@ -273,6 +276,7 @@ class AgentCore:
             "is_idle": self.screentime.is_idle,
             "lock_reason": self.screentime.last_lock_reason,
             "unread_chat_count": self._unread_chat_count,
+            "snapshot_requested": snap_req,
             "notifications": self._drain_notifications(),
         }
 
@@ -334,6 +338,15 @@ class AgentCore:
         try:
             res = self.net.send_family_chat(self._identity["access_token"], content)
             return {"status": "ok", "message": res}
+        except Exception as exc:
+            return {"status": "error", "detail": str(exc)}
+
+    def _ipc_upload_snapshot(self, image_b64: str) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"status": "not_enrolled"}
+        try:
+            res = self.net.upload_snapshot(self._identity["access_token"], image_b64)
+            return {"status": "ok", "snapshot": res}
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
 
@@ -443,6 +456,10 @@ class AgentCore:
             self.screentime.used_sec = 0.0
             self.screentime.bonus_sec = 0
             self.push_notification("Data Wiped", "Parent deleted local activity data.", "info")
+        elif cmd_type == "take_snapshot":
+            self._snapshot_requested = True
+            now_hm = self.screentime.trusted_local_now().strftime("%H:%M")
+            self.push_notification("Screen Snapshot", f"Parent checked your screen at {now_hm}.", "info")
         elif cmd_type == "family_chat":
             content = str(payload.get("content", "")).strip()
             if content:
@@ -717,6 +734,7 @@ class AgentCore:
             on_complete_task_fn=self._ipc_complete_task,
             get_chat_fn=self._ipc_get_chat,
             on_send_chat_fn=self._ipc_send_chat,
+            on_upload_snapshot_fn=self._ipc_upload_snapshot,
         )
         self.ipc_server.start()
 

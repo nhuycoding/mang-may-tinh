@@ -177,6 +177,7 @@ _VI_NOTIF_TITLES: dict[str, str] = {
     "Parent Pause Active": "Đang tạm nghỉ kiểm soát",
     "Parent Pause Ended": "Đã bật lại kiểm soát",
     "Message from Parent": "Tin nhắn từ ba mẹ",
+    "Screen Snapshot": "Kiểm tra màn hình",
 }
 
 _VI_EXACT_MESSAGES: dict[str, str] = {
@@ -206,6 +207,10 @@ def translate_notification(lang: str, title: str, message: str) -> tuple[str, st
     m = re.match(r"^Parent added \+(\d+) minutes today!$", message)
     if m:
         return vi_title, f"Phụ huynh đã cộng thêm +{m.group(1)} phút sử dụng hôm nay!"
+
+    m = re.match(r"^Parent checked your screen at (\d{2}:\d{2})\.$", message)
+    if m:
+        return vi_title, f"Phụ huynh vừa kiểm tra màn hình lúc {m.group(1)}."
 
     m = re.match(r"^Screen-time reminder: (\d+) (minute|minutes) remaining today\.$", message)
     if m:

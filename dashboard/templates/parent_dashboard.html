@@ -210,6 +210,28 @@
       </div>
     </div>
 
+    <!-- Transparent Parent Snapshot -->
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.snap_title }}</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.snap_desc }}</p>
+        </div>
+        <button type="button" id="snap-btn" onclick="requestChildSnapshot()"
+                class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0 self-start sm:self-auto">
+          {{ t.snap_btn }}
+        </button>
+      </div>
+      <div id="snap-status" class="hidden text-xs font-medium text-indigo-600 dark:text-indigo-400"></div>
+      <div id="snap-preview-box" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 text-center">
+        <p id="snap-empty-msg" class="text-xs text-slate-500 dark:text-slate-400">{{ t.snap_empty }}</p>
+        <div id="snap-img-wrap" class="hidden space-y-2">
+          <div id="snap-time-lbl" class="text-xs font-medium text-slate-500 dark:text-slate-400"></div>
+          <img id="snap-img" src="" alt="Screen snapshot" class="max-h-96 mx-auto rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer" onclick="window.open(this.src, '_blank')" />
+        </div>
+      </div>
+    </div>
+
     <!-- Top 10 Apps & Top 10 Domains -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
@@ -1110,6 +1132,72 @@ async function deleteRewardTask(taskId) {
     showToast(err.message, "error");
   }
 }
+
+let lastSnapshotId = 0;
+
+function renderSnapshotData(snap) {
+  const emptyMsg = document.getElementById("snap-empty-msg");
+  const wrap = document.getElementById("snap-img-wrap");
+  const img = document.getElementById("snap-img");
+  const timeLbl = document.getElementById("snap-time-lbl");
+  if (!snap || !img || !wrap) return;
+  lastSnapshotId = snap.id;
+  img.src = snap.image_b64;
+  const tStr = new Date(snap.created_at).toLocaleString();
+  timeLbl.textContent = `${tr("snap_captured_at")}: ${tStr}`;
+  if (emptyMsg) emptyMsg.classList.add("hidden");
+  wrap.classList.remove("hidden");
+}
+
+async function loadLatestSnapshot() {
+  if (!SELECTED_CHILD_ID) return;
+  try {
+    const res = await apiFetch(`/commands/snapshot/${SELECTED_CHILD_ID}/latest`);
+    if (res && res.snapshot) {
+      renderSnapshotData(res.snapshot);
+    }
+  } catch (_) {}
+}
+
+async function requestChildSnapshot() {
+  if (!SELECTED_CHILD_ID) return;
+  const btn = document.getElementById("snap-btn");
+  const statusEl = document.getElementById("snap-status");
+  const prevId = lastSnapshotId;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = tr("snap_loading");
+    statusEl.classList.remove("hidden");
+  }
+  try {
+    await apiFetch(`/commands/snapshot/${SELECTED_CHILD_ID}`, { method: "POST" });
+    let attempts = 0;
+    const timer = setInterval(async () => {
+      attempts += 1;
+      try {
+        const res = await apiFetch(`/commands/snapshot/${SELECTED_CHILD_ID}/latest`);
+        if (res && res.snapshot && res.snapshot.id > prevId) {
+          clearInterval(timer);
+          renderSnapshotData(res.snapshot);
+          if (statusEl) statusEl.classList.add("hidden");
+          if (btn) btn.disabled = false;
+          return;
+        }
+      } catch (_) {}
+      if (attempts >= 12) {
+        clearInterval(timer);
+        if (statusEl) statusEl.textContent = tr("snap_timeout");
+        if (btn) btn.disabled = false;
+      }
+    }, 1200);
+  } catch (err) {
+    if (statusEl) statusEl.classList.add("hidden");
+    if (btn) btn.disabled = false;
+    showToast(err.message, "error");
+  }
+}
+
+loadLatestSnapshot();
 
 function escapeHtmlChat(str) {
   return String(str)

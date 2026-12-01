@@ -16,6 +16,7 @@ from server.app.models import (
     Child,
     Command,
     Device,
+    DeviceSnapshot,
     Event,
     FamilyMessage,
     Policy,
@@ -29,6 +30,7 @@ from server.app.schemas import (
     CommandAckRequest,
     CommandCreateRequest,
     CommandOut,
+    DeviceSnapshotUploadRequest,
     ExtensionDecisionRequest,
     ExtensionRequestOut,
     FamilyMessageCreateRequest,
@@ -721,3 +723,135 @@ def send_family_chat_from_agent(
     db.commit()
     db.refresh(msg)
     return _serialize_chat_message(msg)
+
+
+@router.post("/snapshot/{child_id}")
+async def request_child_snapshot(
+    child_id: int,
+    request: Request,
+    user: User = Depends(require_roles(["parent", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Request a transparent screen snapshot from the child's active device."""
+    child = get_owned_child_or_404(db, user, child_id)
+    devices = (
+        db.execute(select(Device).where(Device.child_id == child.id, Device.is_revoked.is_(False)))
+        .scalars()
+        .all()
+    )
+    if not devices:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active devices found.")
+
+    pushed = 0
+    for dev in devices:
+        cmd = Command(
+            device_id=dev.id,
+            issued_by_user_id=user.id,
+            command_type="take_snapshot",
+            payload_json="{}",
+            status="pending",
+        )
+        db.add(cmd)
+        db.flush()
+        delivered = await ws_manager.push_command(
+            dev.id,
+            {
+                "type": "command",
+                "command_id": cmd.id,
+                "command_type": "take_snapshot",
+                "payload": {},
+                "created_at": cmd.created_at.isoformat(),
+            },
+        )
+        if delivered:
+            cmd.status = "sent"
+            cmd.delivered_at = utcnow()
+            pushed += 1
+
+    record_audit_log(
+        db,
+        parent_id=child.parent_id,
+        child_id=child.id,
+        actor=user,
+        action="device.snapshot_requested",
+        resource_type="child",
+        resource_id=str(child.id),
+        source_ip=get_client_ip(request),
+        new_value={"devices_notified": len(devices), "ws_pushed": pushed},
+    )
+    db.commit()
+    return {"status": "requested", "devices": len(devices), "ws_pushed": pushed}
+
+
+@router.post("/agent/snapshot", status_code=status.HTTP_201_CREATED)
+def upload_agent_snapshot(
+    body: DeviceSnapshotUploadRequest,
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Device-authenticated endpoint receiving a compressed JPEG screenshot from Tray UI."""
+    raw = body.image_b64.strip()
+    if not raw.startswith("data:image/"):
+        raw = f"data:image/jpeg;base64,{raw}"
+    snap = DeviceSnapshot(
+        parent_id=device.parent_id,
+        child_id=device.child_id,
+        device_id=device.id,
+        image_b64=raw,
+    )
+    db.add(snap)
+    db.flush()
+
+    # Keep only the 10 most recent snapshots per child to keep SQLite small
+    old_rows = (
+        db.execute(
+            select(DeviceSnapshot)
+            .where(DeviceSnapshot.child_id == device.child_id)
+            .order_by(DeviceSnapshot.id.desc())
+            .offset(10)
+        )
+        .scalars()
+        .all()
+    )
+    for old in old_rows:
+        db.delete(old)
+
+    db.commit()
+    db.refresh(snap)
+    ts = snap.created_at
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return {"id": snap.id, "created_at": ts.isoformat()}
+
+
+@router.get("/snapshot/{child_id}/latest")
+def get_latest_child_snapshot(
+    child_id: int,
+    user: User = Depends(require_roles(["parent", "child-view", "child", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Return the most recent transparent snapshot for a child."""
+    child = get_owned_child_or_404(db, user, child_id)
+    snap = (
+        db.execute(
+            select(DeviceSnapshot)
+            .where(DeviceSnapshot.child_id == child.id)
+            .order_by(DeviceSnapshot.id.desc())
+            .limit(1)
+        )
+        .scalars()
+        .first()
+    )
+    if snap is None:
+        return {"snapshot": None}
+    ts = snap.created_at
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return {
+        "snapshot": {
+            "id": snap.id,
+            "device_id": snap.device_id,
+            "image_b64": snap.image_b64,
+            "created_at": ts.isoformat(),
+        }
+    }
