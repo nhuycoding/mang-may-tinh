@@ -27,7 +27,6 @@ class LocalIPCServer:
         on_complete_task_fn: Callable[[int], dict[str, Any]] | None = None,
         get_chat_fn: Callable[[], dict[str, Any]] | None = None,
         on_send_chat_fn: Callable[[str], dict[str, Any]] | None = None,
-        on_request_unblock_fn: Callable[[str, str], dict[str, Any]] | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -41,7 +40,6 @@ class LocalIPCServer:
         self._on_complete_task = on_complete_task_fn or (lambda _tid: {"status": "unsupported"})
         self._get_chat = get_chat_fn or (lambda: {"messages": []})
         self._on_send_chat = on_send_chat_fn or (lambda _msg: {"status": "unsupported"})
-        self._on_request_unblock = on_request_unblock_fn or (lambda _d, _r: {"status": "unsupported"})
 
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -114,12 +112,6 @@ class LocalIPCServer:
                     body = self._read_json()
                     content = str(body.get("content", ""))
                     res = parent._on_send_chat(content)
-                    self._send_json(200, res)
-                elif self.path == "/ipc/request-unblock":
-                    body = self._read_json()
-                    domain = str(body.get("domain", ""))
-                    reason = str(body.get("reason", ""))
-                    res = parent._on_request_unblock(domain, reason)
                     self._send_json(200, res)
                 else:
                     self._send_json(404, {"detail": "Not found"})

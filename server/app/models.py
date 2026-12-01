@@ -528,22 +528,3 @@ class FamilyMessage(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True, nullable=False
     )
-
-
-class WebsiteUnblockRequest(Base):
-    """Child request to unblock a specific domain from the Friendly Block Page / Tray UI."""
-
-    __tablename__ = "website_unblock_requests"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    parent_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
-    )
-    child_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
-    )
-    domain: Mapped[str] = mapped_column(String(255), nullable=False)
-    reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")
-    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

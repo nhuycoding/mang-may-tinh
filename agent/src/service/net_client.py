@@ -251,15 +251,3 @@ class AgentNetClient:
             )
             resp.raise_for_status()
             return resp.json()
-
-    def submit_website_unblock_request(
-        self, access_token: str, domain: str, reason: str = ""
-    ) -> dict[str, Any]:
-        with self._build_client() as client:
-            resp = client.post(
-                "/commands/agent/unblock-request",
-                headers={"Authorization": f"Bearer {access_token}"},
-                json={"domain": domain, "reason": reason},
-            )
-            resp.raise_for_status()
-            return resp.json()

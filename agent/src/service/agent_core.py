@@ -95,7 +95,6 @@ class AgentCore:
         self._notif_lock = threading.Lock()
         self._notified_lock_reason: str | None = None
         self._unread_chat_count: int = 0
-        self._last_blocked_domain: str = ""
         self._recent_domain_queries: dict[str, float] = {}
         self._recent_blocked_domains: dict[str, float] = {}
         self._domain_dedup_lock = threading.Lock()
@@ -133,26 +132,16 @@ class AgentCore:
                         k: v for k, v in self._recent_domain_queries.items() if v >= cutoff
                     }
         elif event_type == "blocked_domain":
-            self._last_blocked_domain = sld
             with self._domain_dedup_lock:
                 last_blocked = self._recent_blocked_domains.get(sld)
-                is_dup = last_blocked is not None and (now_mono - last_blocked) < 30.0
-                if not is_dup:
-                    self._recent_blocked_domains[sld] = now_mono
+                if last_blocked is not None and (now_mono - last_blocked) < 30.0:
+                    return
+                self._recent_blocked_domains[sld] = now_mono
                 if len(self._recent_blocked_domains) > 500:
                     cutoff = now_mono - 30.0
                     self._recent_blocked_domains = {
                         k: v for k, v in self._recent_blocked_domains.items() if v >= cutoff
                     }
-            # Always notify Tray UI (with a short 5s cooldown) so the Friendly Block window appears
-            last_ui = getattr(self, "_recent_block_ui", {}).get(sld)
-            if last_ui is None or (now_mono - last_ui) >= 5.0:
-                if not hasattr(self, "_recent_block_ui"):
-                    self._recent_block_ui: dict[str, float] = {}
-                self._recent_block_ui[sld] = now_mono
-                self.push_notification("Website Blocked", reason or f"{sld} is blocked by family policy.", "warning")
-            if is_dup:
-                return
         self.repo.enqueue_event(
             device_id=self._identity["device_id"],
             child_id=self._identity["child_id"],
@@ -162,7 +151,7 @@ class AgentCore:
             policy_id=self._policy_id,
         )
         if event_type == "blocked_domain":
-            self._last_blocked_domain = sld
+            self.push_notification("Website Blocked", reason or f"{sld} is blocked by family policy.", "warning")
 
     def _apply_policy_record(self, cached: dict[str, Any]) -> None:
         with self._policy_lock:
@@ -284,7 +273,6 @@ class AgentCore:
             "is_idle": self.screentime.is_idle,
             "lock_reason": self.screentime.last_lock_reason,
             "unread_chat_count": self._unread_chat_count,
-            "last_blocked_domain": self._last_blocked_domain,
             "notifications": self._drain_notifications(),
         }
 
@@ -346,17 +334,6 @@ class AgentCore:
         try:
             res = self.net.send_family_chat(self._identity["access_token"], content)
             return {"status": "ok", "message": res}
-        except Exception as exc:
-            return {"status": "error", "detail": str(exc)}
-
-    def _ipc_request_unblock(self, domain: str, reason: str) -> dict[str, Any]:
-        if not self._identity or not self.net:
-            return {"status": "not_enrolled"}
-        try:
-            res = self.net.submit_website_unblock_request(
-                self._identity["access_token"], domain=domain, reason=reason
-            )
-            return {"status": "sent", "request": res}
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
 
@@ -740,7 +717,6 @@ class AgentCore:
             on_complete_task_fn=self._ipc_complete_task,
             get_chat_fn=self._ipc_get_chat,
             on_send_chat_fn=self._ipc_send_chat,
-            on_request_unblock_fn=self._ipc_request_unblock,
         )
         self.ipc_server.start()
 

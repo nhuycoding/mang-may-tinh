@@ -23,7 +23,6 @@ from server.app.models import (
     RewardTask,
     TimeExtensionRequest,
     User,
-    WebsiteUnblockRequest,
     utcnow,
 )
 from server.app.schemas import (
@@ -35,7 +34,6 @@ from server.app.schemas import (
     FamilyMessageCreateRequest,
     PaginatedResponse,
     RewardTaskCreateRequest,
-    WebsiteUnblockRequestCreate,
 )
 from server.app.security import (
     authenticate_device_token,
@@ -47,7 +45,6 @@ from server.app.security import (
     require_roles,
 )
 from server.app.services.audit_service import record_audit_log
-from server.app.services.policy_service import sign_and_persist_policy
 from server.app.services.ws_manager import ws_manager
 
 router = APIRouter(prefix="/commands", tags=["commands"])
@@ -724,108 +721,3 @@ def send_family_chat_from_agent(
     db.commit()
     db.refresh(msg)
     return _serialize_chat_message(msg)
-
-
-@router.post("/agent/unblock-request", status_code=status.HTTP_201_CREATED)
-def submit_website_unblock_from_agent(
-    body: WebsiteUnblockRequestCreate,
-    device: Device = Depends(get_current_device),
-    db: Session = Depends(get_db),
-) -> dict[str, object]:
-    """Device-authenticated endpoint allowing a child to request unblocking a blocked website."""
-    domain = body.domain.strip().lower().lstrip(".")
-    if not domain or "." not in domain:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid domain.")
-    existing = (
-        db.execute(
-            select(WebsiteUnblockRequest)
-            .where(
-                WebsiteUnblockRequest.child_id == device.child_id,
-                WebsiteUnblockRequest.domain == domain,
-                WebsiteUnblockRequest.status == "pending",
-            )
-            .order_by(WebsiteUnblockRequest.id.desc())
-        )
-        .scalars()
-        .first()
-    )
-    if existing is not None:
-        if body.reason.strip():
-            existing.reason = body.reason.strip()
-            db.commit()
-        return {"id": existing.id, "domain": existing.domain, "status": existing.status}
-
-    req = WebsiteUnblockRequest(
-        parent_id=device.parent_id,
-        child_id=device.child_id,
-        domain=domain,
-        reason=body.reason.strip(),
-        status="pending",
-    )
-    db.add(req)
-    db.commit()
-    db.refresh(req)
-    return {"id": req.id, "domain": req.domain, "status": req.status}
-
-
-@router.post("/unblock-request/{req_id}/decide")
-async def decide_website_unblock_request(
-    req_id: int,
-    body: ExtensionDecisionRequest,
-    request: Request,
-    user: User = Depends(require_roles(["parent", "admin"])),
-    db: Session = Depends(get_db),
-) -> dict[str, object]:
-    """Parent approves (adds domain to allowlist + pushes policy) or denies a website unblock request."""
-    req = db.get(WebsiteUnblockRequest, req_id)
-    if req is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
-    child = get_owned_child_or_404(db, user, req.child_id)
-    if req.status != "pending":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Request already decided.")
-
-    now = utcnow()
-    req.status = "approved" if body.decision == "approved" else "denied"
-    req.decided_at = now
-
-    policy = db.execute(select(Policy).where(Policy.child_id == child.id)).scalar_one_or_none()
-    if req.status == "approved" and policy is not None:
-        allowed = json.loads(policy.allowed_domains_json or "[]")
-        if req.domain not in allowed:
-            allowed.append(req.domain)
-            policy.allowed_domains_json = json.dumps(allowed)
-        policy.policy_version += 1
-        sign_and_persist_policy(policy, db)
-
-    record_audit_log(
-        db,
-        parent_id=child.parent_id,
-        child_id=child.id,
-        actor=user,
-        action=f"web.unblock_{req.status}",
-        resource_type="website_unblock_request",
-        resource_id=str(req.id),
-        source_ip=get_client_ip(request),
-        new_value={"domain": req.domain, "status": req.status},
-    )
-    db.commit()
-
-    if req.status == "approved" and policy is not None:
-        devices = (
-            db.execute(select(Device).where(Device.child_id == child.id, Device.is_revoked.is_(False)))
-            .scalars()
-            .all()
-        )
-        for dev in devices:
-            await ws_manager.push_command(
-                dev.id,
-                {
-                    "type": "policy_updated",
-                    "policy_id": policy.id,
-                    "child_id": child.id,
-                    "policy_version": policy.policy_version,
-                    "updated_at": policy.updated_at.isoformat(),
-                },
-            )
-
-    return {"id": req.id, "domain": req.domain, "status": req.status}
