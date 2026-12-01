@@ -210,6 +210,24 @@
       </div>
     </div>
 
+    <!-- Family Chat (Parent <-> Child) -->
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
+      <div>
+        <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.chat_title }}</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_desc }}</p>
+      </div>
+      <div id="family-chat-box" class="h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 text-sm">
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_empty }}</p>
+      </div>
+      <form id="family-chat-form" class="flex gap-2">
+        <input id="family-chat-input" type="text" maxlength="1000" required placeholder="{{ t.chat_placeholder }}"
+               class="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0">
+          {{ t.chat_send }}
+        </button>
+      </form>
+    </div>
+
     <!-- Top 10 Apps & Top 10 Domains -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
@@ -1055,6 +1073,67 @@ async function deleteRewardTask(taskId) {
   } catch (err) {
     showToast(err.message, "error");
   }
+}
+
+function escapeHtmlChat(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderFamilyChat(messages) {
+  const box = document.getElementById("family-chat-box");
+  if (!box) return;
+  if (!messages || messages.length === 0) {
+    box.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400">${tr("chat_empty")}</p>`;
+    return;
+  }
+  const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.innerHTML = messages.map(m => {
+    const isParent = m.sender_role === "parent";
+    const tStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `
+      <div class="flex flex-col ${isParent ? "items-end" : "items-start"}">
+        <span class="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">${escapeHtmlChat(m.sender_name)} • ${tStr}</span>
+        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm ${isParent ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">
+          ${escapeHtmlChat(m.content)}
+        </div>
+      </div>
+    `;
+  }).join("");
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function loadFamilyChat() {
+  if (!SELECTED_CHILD_ID) return;
+  try {
+    const msgs = await apiFetch(`/commands/chat/${SELECTED_CHILD_ID}`);
+    renderFamilyChat(msgs);
+  } catch (_) {}
+}
+
+const chatForm = document.getElementById("family-chat-form");
+if (chatForm) {
+  chatForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById("family-chat-input");
+    const content = inp.value.trim();
+    if (!content) return;
+    inp.value = "";
+    try {
+      await apiFetch(`/commands/chat/${SELECTED_CHILD_ID}`, {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      });
+      await loadFamilyChat();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+  loadFamilyChat();
+  setInterval(loadFamilyChat, 4000);
 }
 
 async function startTotpSetup() {

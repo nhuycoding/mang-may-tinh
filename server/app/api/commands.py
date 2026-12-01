@@ -16,6 +16,7 @@ from server.app.models import (
     Command,
     Device,
     Event,
+    FamilyMessage,
     Policy,
     PolicyExtras,
     RewardTask,
@@ -29,6 +30,7 @@ from server.app.schemas import (
     CommandOut,
     ExtensionDecisionRequest,
     ExtensionRequestOut,
+    FamilyMessageCreateRequest,
     PaginatedResponse,
     RewardTaskCreateRequest,
 )
@@ -588,3 +590,131 @@ def delete_reward_task(
     )
     db.commit()
     return {"id": task_id, "deleted": True}
+
+
+def _serialize_chat_message(msg: FamilyMessage) -> dict[str, object]:
+    ts = msg.created_at
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return {
+        "id": msg.id,
+        "child_id": msg.child_id,
+        "sender_role": msg.sender_role,
+        "sender_name": msg.sender_name,
+        "content": msg.content,
+        "created_at": ts.isoformat(),
+    }
+
+
+@router.get("/chat/{child_id}")
+def list_family_chat_messages(
+    child_id: int,
+    user: User = Depends(require_roles(["parent", "child-view", "child", "admin"])),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """List recent family chat messages for a child (Parent & Child Web)."""
+    child = get_owned_child_or_404(db, user, child_id)
+    rows = (
+        db.execute(
+            select(FamilyMessage)
+            .where(FamilyMessage.child_id == child.id)
+            .order_by(FamilyMessage.id.desc())
+            .limit(50)
+        )
+        .scalars()
+        .all()
+    )
+    rows.reverse()
+    return [_serialize_chat_message(r) for r in rows]
+
+
+@router.post("/chat/{child_id}", status_code=status.HTTP_201_CREATED)
+async def send_family_chat_message(
+    child_id: int,
+    body: FamilyMessageCreateRequest,
+    user: User = Depends(require_roles(["parent", "child-view", "child", "admin"])),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Send a family chat message from Parent Web or Child Web."""
+    child = get_owned_child_or_404(db, user, child_id)
+    text = body.content.strip()
+    if not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
+    sender_role = "parent" if user.role in ("parent", "admin") else "child"
+    sender_name = user.display_name or ("Ba mẹ" if sender_role == "parent" else child.name)
+    msg = FamilyMessage(
+        parent_id=child.parent_id,
+        child_id=child.id,
+        sender_role=sender_role,
+        sender_name=sender_name,
+        content=text,
+    )
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+
+    if sender_role == "parent":
+        devices = (
+            db.execute(select(Device).where(Device.child_id == child.id, Device.is_revoked.is_(False)))
+            .scalars()
+            .all()
+        )
+        for dev in devices:
+            await ws_manager.push_command(
+                dev.id,
+                {
+                    "type": "command",
+                    "command_id": "",
+                    "command_type": "family_chat",
+                    "payload": {"sender_name": sender_name, "content": text},
+                    "created_at": msg.created_at.isoformat(),
+                },
+            )
+
+    return _serialize_chat_message(msg)
+
+
+@router.get("/agent/chat")
+def list_family_chat_for_agent(
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Device-authenticated endpoint returning recent family chat messages for Tray UI."""
+    rows = (
+        db.execute(
+            select(FamilyMessage)
+            .where(FamilyMessage.child_id == device.child_id)
+            .order_by(FamilyMessage.id.desc())
+            .limit(50)
+        )
+        .scalars()
+        .all()
+    )
+    rows.reverse()
+    return [_serialize_chat_message(r) for r in rows]
+
+
+@router.post("/agent/chat", status_code=status.HTTP_201_CREATED)
+def send_family_chat_from_agent(
+    body: FamilyMessageCreateRequest,
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Device-authenticated endpoint allowing the child to message parents from Tray UI."""
+    child = db.get(Child, device.child_id)
+    if child is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Child not found.")
+    text = body.content.strip()
+    if not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
+    msg = FamilyMessage(
+        parent_id=device.parent_id,
+        child_id=device.child_id,
+        sender_role="child",
+        sender_name=child.name or device.device_name or "Bé",
+        content=text,
+    )
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+    return _serialize_chat_message(msg)

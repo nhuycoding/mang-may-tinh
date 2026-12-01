@@ -38,6 +38,10 @@ class RewardTaskCreateRequest(BaseModel):
     reward_minutes: int = Field(default=15, ge=5, le=120)
 
 
+class FamilyMessageCreateRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=1000)
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int

@@ -178,6 +178,144 @@ class OGKTrayApp:
 
         threading.Thread(target=_run, daemon=True).start()
 
+    def _open_chat_window(self, _icon=None, _item=None) -> None:
+        """Open two-way Family Chat window so the child can message parents from Tray UI."""
+        def _run() -> None:
+            try:
+                data = self._ipc_get("/ipc/chat")
+            except Exception as exc:
+                self._show_popup(self._t("err_title"), self._t("chat_err", err=exc), "warning")
+                return
+
+            if not data.get("online", True):
+                self._show_popup(self._t("offline_title"), self._t("chat_offline"), "warning")
+                return
+
+            win = tk.Tk()
+            win.title(self._t("chat_win_title"))
+            win.geometry("500x480")
+            win.configure(bg="#f8fafc")
+
+            tk.Label(
+                win,
+                text=self._t("chat_win_header"),
+                font=("Segoe UI", 13, "bold"),
+                bg="#f8fafc",
+                fg="#0f172a",
+                pady=8,
+            ).pack(fill=tk.X)
+
+            tk.Label(
+                win,
+                text=self._t("chat_win_sub"),
+                font=("Segoe UI", 9),
+                bg="#f8fafc",
+                fg="#475569",
+            ).pack(fill=tk.X, padx=12, pady=(0, 6))
+
+            box = scrolledtext.ScrolledText(
+                win,
+                wrap=tk.WORD,
+                font=("Segoe UI", 10),
+                padx=10,
+                pady=10,
+                bg="#ffffff",
+                fg="#0f172a",
+                state=tk.DISABLED,
+            )
+            box.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
+
+            bottom = tk.Frame(win, bg="#f8fafc")
+            bottom.pack(fill=tk.X, padx=12, pady=(4, 12))
+
+            entry = tk.Entry(bottom, font=("Segoe UI", 10))
+            entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5)
+
+            closed_flag = {"closed": False}
+
+            def _render_msgs(msgs: list[dict[str, Any]]) -> None:
+                if closed_flag["closed"]:
+                    return
+                box.configure(state=tk.NORMAL)
+                box.delete("1.0", tk.END)
+                if not msgs:
+                    box.insert(tk.END, self._t("chat_empty"))
+                else:
+                    for m in msgs:
+                        role = m.get("sender_role", "")
+                        who = self._t("chat_you") if role == "child" else str(m.get("sender_name", "Ba mẹ"))
+                        t_str = _format_vn_ts(str(m.get("created_at", "")))
+                        t_short = t_str[11:16] if len(t_str) >= 16 else ""
+                        box.insert(tk.END, f"[{t_short}] {who}: {m.get('content', '')}\n\n")
+                box.see(tk.END)
+                box.configure(state=tk.DISABLED)
+
+            _render_msgs(data.get("messages", []))
+
+            def _send(_event=None) -> None:
+                text = entry.get().strip()
+                if not text:
+                    return
+                entry.delete(0, tk.END)
+
+                def _post() -> None:
+                    try:
+                        res = self._ipc_post("/ipc/chat", {"content": text})
+                        if res.get("status") == "ok":
+                            refreshed = self._ipc_get("/ipc/chat")
+                            win.after(0, lambda: _render_msgs(refreshed.get("messages", [])))
+                        else:
+                            err = res.get("detail", "Unknown error")
+                            self._show_popup(self._t("err_title"), self._t("chat_err", err=err), "error")
+                    except Exception as exc:
+                        self._show_popup(self._t("err_title"), self._t("chat_err", err=exc), "error")
+
+                threading.Thread(target=_post, daemon=True).start()
+
+            send_btn = tk.Button(
+                bottom,
+                text=self._t("chat_send_btn"),
+                command=_send,
+                bg="#4f46e5",
+                fg="#ffffff",
+                activebackground="#4338ca",
+                activeforeground="#ffffff",
+                font=("Segoe UI", 9, "bold"),
+                relief=tk.FLAT,
+                padx=14,
+                pady=5,
+                cursor="hand2",
+            )
+            send_btn.pack(side=tk.RIGHT, padx=(8, 0))
+            entry.bind("<Return>", _send)
+
+            def _auto_refresh() -> None:
+                if closed_flag["closed"]:
+                    return
+
+                def _bg() -> None:
+                    try:
+                        refreshed = self._ipc_get("/ipc/chat")
+                        if refreshed.get("online", True) and not closed_flag["closed"]:
+                            win.after(0, lambda: _render_msgs(refreshed.get("messages", [])))
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_bg, daemon=True).start()
+                if not closed_flag["closed"]:
+                    win.after(4000, _auto_refresh)
+
+            def _on_close() -> None:
+                closed_flag["closed"] = True
+                win.destroy()
+
+            win.protocol("WM_DELETE_WINDOW", _on_close)
+            win.after(4000, _auto_refresh)
+            entry.focus_set()
+            win.mainloop()
+
+        threading.Thread(target=_run, daemon=True).start()
+
     def _open_tasks_window(self, _icon=None, _item=None) -> None:
         """Open Reward Tasks window so the child can click 'Em đã làm xong!' directly from Tray UI."""
         def _run() -> None:
@@ -482,6 +620,7 @@ class OGKTrayApp:
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_today"), self._open_transparency_window),
                 pystray.MenuItem(lambda _item: self._t("menu_tasks"), self._open_tasks_window),
+                pystray.MenuItem(lambda _item: self._t("menu_chat"), self._open_chat_window),
                 pystray.MenuItem(lambda _item: self._t("menu_request_time"), self._open_request_time_dialog),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_language"), self._toggle_language),

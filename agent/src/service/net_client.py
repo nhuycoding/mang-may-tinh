@@ -232,3 +232,22 @@ class AgentNetClient:
             )
             resp.raise_for_status()
             return resp.json()
+
+    def fetch_family_chat(self, access_token: str) -> list[dict[str, Any]]:
+        with self._build_client() as client:
+            resp = client.get(
+                "/commands/agent/chat",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    def send_family_chat(self, access_token: str, content: str) -> dict[str, Any]:
+        with self._build_client() as client:
+            resp = client.post(
+                "/commands/agent/chat",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"content": content},
+            )
+            resp.raise_for_status()
+            return resp.json()

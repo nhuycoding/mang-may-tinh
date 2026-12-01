@@ -316,6 +316,24 @@ class AgentCore:
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
 
+    def _ipc_get_chat(self) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"messages": [], "online": False}
+        try:
+            msgs = self.net.fetch_family_chat(self._identity["access_token"])
+            return {"messages": msgs, "online": True}
+        except Exception as exc:
+            return {"messages": [], "online": False, "detail": str(exc)}
+
+    def _ipc_send_chat(self, content: str) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"status": "not_enrolled"}
+        try:
+            res = self.net.send_family_chat(self._identity["access_token"], content)
+            return {"status": "ok", "message": res}
+        except Exception as exc:
+            return {"status": "error", "detail": str(exc)}
+
     def _ipc_tray_heartbeat(self) -> None:
         self._last_tray_heartbeat_mono = time.monotonic()
 
@@ -422,6 +440,12 @@ class AgentCore:
             self.screentime.used_sec = 0.0
             self.screentime.bonus_sec = 0
             self.push_notification("Data Wiped", "Parent deleted local activity data.", "info")
+        elif cmd_type == "family_chat":
+            sender = str(payload.get("sender_name", "Parent"))
+            content = str(payload.get("content", "")).strip()
+            if content:
+                self.push_notification("Message from Parent", f"{sender}: {content}", "info")
+            return
 
         if cmd_id and self._identity and self.net:
             try:
@@ -689,6 +713,8 @@ class AgentCore:
             on_tray_failed_fn=self._ipc_tray_failed,
             get_tasks_fn=self._ipc_get_tasks,
             on_complete_task_fn=self._ipc_complete_task,
+            get_chat_fn=self._ipc_get_chat,
+            on_send_chat_fn=self._ipc_send_chat,
         )
         self.ipc_server.start()
 

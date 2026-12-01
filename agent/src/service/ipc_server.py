@@ -25,6 +25,8 @@ class LocalIPCServer:
         on_tray_failed_fn: Callable[[str], None],
         get_tasks_fn: Callable[[], dict[str, Any]] | None = None,
         on_complete_task_fn: Callable[[int], dict[str, Any]] | None = None,
+        get_chat_fn: Callable[[], dict[str, Any]] | None = None,
+        on_send_chat_fn: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -36,6 +38,8 @@ class LocalIPCServer:
         self._on_tray_failed = on_tray_failed_fn
         self._get_tasks = get_tasks_fn or (lambda: {"tasks": []})
         self._on_complete_task = on_complete_task_fn or (lambda _tid: {"status": "unsupported"})
+        self._get_chat = get_chat_fn or (lambda: {"messages": []})
+        self._on_send_chat = on_send_chat_fn or (lambda _msg: {"status": "unsupported"})
 
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -78,6 +82,8 @@ class LocalIPCServer:
                     self._send_json(200, parent._get_today())
                 elif self.path == "/ipc/tasks":
                     self._send_json(200, parent._get_tasks())
+                elif self.path == "/ipc/chat":
+                    self._send_json(200, parent._get_chat())
                 else:
                     self._send_json(404, {"detail": "Not found"})
 
@@ -101,6 +107,11 @@ class LocalIPCServer:
                     body = self._read_json()
                     task_id = int(body.get("task_id", 0))
                     res = parent._on_complete_task(task_id)
+                    self._send_json(200, res)
+                elif self.path == "/ipc/chat":
+                    body = self._read_json()
+                    content = str(body.get("content", ""))
+                    res = parent._on_send_chat(content)
                     self._send_json(200, res)
                 else:
                     self._send_json(404, {"detail": "Not found"})
