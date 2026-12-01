@@ -23,7 +23,28 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: 3. Kiem tra / Tu sinh file .env
+:: 3. Menu chon che do khoi dong
+echo.
+echo Chon che do khoi dong KidGate:
+echo   [1] Test / Demo an toan (Dry-Run: Server + Agent gia lap tren cung 1 may^)
+echo   [2] Chay thuc te All-in-One (Server + Agent khoa Windows that tren cung 1 may^)
+echo   [3] Chi mo Server ^& Dashboard (May Phu huynh^)
+echo   [4] Chay bo kiem thu tu dong (pytest^)
+echo   [5] May Tre em (Chi chay Agent + Tray UI, ket noi toi Server Phu huynh^)
+echo.
+set /p "MODE=Nhap lua chon (1/2/3/4/5, mac dinh 1): "
+if "!MODE!"=="" set "MODE=1"
+
+if "!MODE!"=="4" (
+    echo.
+    ".venv\Scripts\python.exe" -m pytest -v tests/
+    pause
+    exit /b 0
+)
+
+if "!MODE!"=="5" goto :child_mode
+
+:: 4. Kiem tra / Tu sinh file .env (chi can cho Server / All-in-One)
 if not exist ".env" (
     echo [Setup 2/4] Dang tao file .env va sinh khoa bao mat ngau nhien...
     ".venv\Scripts\python.exe" -c "import os, base64, secrets, pathlib; txt = pathlib.Path('.env.example').read_text(encoding='utf-8'); txt = txt.replace('REPLACE_WITH_32_BYTE_BASE64URL_KEY', base64.urlsafe_b64encode(os.urandom(32)).decode()).replace('REPLACE_WITH_RANDOM_HEX_SECRET', secrets.token_hex(32)); pathlib.Path('.env').write_text(txt, encoding='utf-8')"
@@ -34,7 +55,7 @@ if not exist ".env" (
     )
 )
 
-:: 4. Kiem tra / Tu sinh chung chi TLS (CA + Server cert)
+:: 5. Kiem tra / Tu sinh chung chi TLS (CA + Server cert)
 if not exist "server\certs\fingerprint.json" (
     echo [Setup 3/4] Dang tao chung chi TLS 1.2+ noi bo...
     ".venv\Scripts\python.exe" -m server.scripts.generate_certs
@@ -45,7 +66,7 @@ if not exist "server\certs\fingerprint.json" (
     )
 )
 
-:: 5. Kiem tra / Khoi tao SQLite DB & du lieu mau (seed)
+:: 6. Kiem tra / Khoi tao SQLite DB & du lieu mau (seed)
 if not exist "ogk_server.db" (
     echo [Setup 4/4] Dang khoi tao co so du lieu va nap du lieu mau...
     ".venv\Scripts\python.exe" -m server.scripts.init_db
@@ -60,24 +81,6 @@ if not exist "ogk_server.db" (
         pause
         exit /b 1
     )
-)
-
-:: 6. Menu chon che do chay
-echo.
-echo Chon che do khoi dong KidGate:
-echo   [1] Test / Demo an toan (Dry-Run: man hinh khoa gia lap, khong khoa Windows^)
-echo   [2] Chay thuc te (Khoa Windows that khi het gio / ngoai lich / lenh tu xa^)
-echo   [3] Chi mo Server ^& Dashboard (khong chay Agent^)
-echo   [4] Chay bo kiem thu tu dong (pytest^)
-echo.
-set /p "MODE=Nhap lua chon (1/2/3/4, mac dinh 1): "
-if "!MODE!"=="" set "MODE=1"
-
-if "!MODE!"=="4" (
-    echo.
-    ".venv\Scripts\python.exe" -m pytest -v tests/
-    pause
-    exit /b 0
 )
 
 :: 7. Khoi dong Server neu cong 8443 chua mo
@@ -96,9 +99,14 @@ echo [Web] Dang mo trinh duyet tai https://127.0.0.1:8443/login ...
 start "" "https://127.0.0.1:8443/login"
 
 if "!MODE!"=="3" (
+    for /f "delims=" %%i in ('.venv\Scripts\python.exe -c "import json; print(json.load(open('server/certs/fingerprint.json'))['server_cert_sha256'])"') do set "PARENT_PIN=%%i"
     echo.
     echo [OK] Server va Dashboard da san sang!
     echo      Tai khoan phu huynh demo: parent@ogk.local / ParentPass123!
+    echo      Thong tin gui cho May Tre em (che do [5]^):
+    for /f "delims=" %%a in ('powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 3 -ExpandProperty IPAddress) -join ', '"') do echo      - Dia chi IP LAN : https://%%a:8443
+    echo      - Ma PIN TLS     : !PARENT_PIN!
+    echo      ^(Luu y: Neu dung khac mang LAN, dung VPN ao hoac ngrok/tunnel toi cong 8443.^)
     pause
     exit /b 0
 )
@@ -157,6 +165,79 @@ if "!MODE!"=="2" (
     ".venv\Scripts\python.exe" -m agent.main --console --dry-run
 )
 
+echo.
+echo [KidGate] Agent da dung.
+pause
+exit /b 0
+
+:: ============================================================================
+:: Che do [5]: May Tre em (Chi chay Agent + Tray UI, ket noi Server Phu huynh)
+:: ============================================================================
+:child_mode
+echo.
+echo ============================================================================
+echo   Che do MAY TRE EM - Ket noi toi Server Phu huynh
+echo ============================================================================
+set "DB_FILE=C:\ProgramData\OGK-Agent\ogk_agent.db"
+set "DO_CHILD_ENROLL=1"
+
+if exist "!DB_FILE!" (
+    echo [Agent] Phat hien may nay da ghep doi truoc do ^(!DB_FILE!^).
+    set /p "REENROLL=Nhan [Enter] de ket noi lai ngay, hoac nhap 'y' de ghep doi Server/Ma moi: "
+    if /i not "!REENROLL!"=="y" set "DO_CHILD_ENROLL=0"
+)
+
+if "!DO_CHILD_ENROLL!"=="1" (
+    echo.
+    echo Nhap thong tin tu may Phu huynh:
+    set /p "SERVER_URL=1. Dia chi Server Phu huynh (vd: https://192.168.1.15:8443): "
+    if "!SERVER_URL!"=="" (
+        echo [LOI] Ban chua nhap dia chi Server Phu huynh!
+        pause
+        exit /b 1
+    )
+    set /p "CODE=2. Ma ghep doi Pairing Code (8 ky tu): "
+    if "!CODE!"=="" (
+        echo [LOI] Ban chua nhap ma Pairing Code!
+        pause
+        exit /b 1
+    )
+    set /p "PIN=3. Ma PIN TLS cua Server (server_cert_sha256): "
+    if "!PIN!"=="" (
+        echo [LOI] Ban chua nhap ma PIN TLS!
+        pause
+        exit /b 1
+    )
+    echo.
+    echo [Agent] Dang ghep doi voi Server !SERVER_URL! ...
+    ".venv\Scripts\python.exe" -m agent.scripts.enroll --server "!SERVER_URL!" --code "!CODE!" --pin "!PIN!"
+    if errorlevel 1 (
+        echo.
+        echo [LOI] Ghep doi that bai! Kiem tra lai IP/URL, Firewall cong 8443, ma Pairing Code va PIN.
+        pause
+        exit /b 1
+    )
+)
+
+echo.
+echo Chon che do chay tren May Tre em:
+echo   [1] Test an toan (Dry-Run: gia lap man hinh khoa, khong khoa Windows that^)
+echo   [2] Chay thuc te (Khoa Windows that khi het gio / ngoai lich / lenh tu xa^)
+set /p "CHILD_RUN_MODE=Nhap lua chon (1/2, mac dinh 2): "
+if "!CHILD_RUN_MODE!"=="" set "CHILD_RUN_MODE=2"
+
+echo.
+if "!CHILD_RUN_MODE!"=="1" (
+    echo [Agent] Dang khoi dong May Tre em (Che do TEST AN TOAN --dry-run^) + Tray UI...
+    echo         Nhan Ctrl+C hoac dong cua so de dung Agent va khoi phuc DNS.
+    echo.
+    ".venv\Scripts\python.exe" -m agent.main --console --dry-run
+) else (
+    echo [Agent] Dang khoi dong May Tre em (Che do THUC TE^) + Tray UI...
+    echo         Nhan Ctrl+C hoac dong cua so de dung Agent va khoi phuc DNS.
+    echo.
+    ".venv\Scripts\python.exe" -m agent.main --console
+)
 echo.
 echo [KidGate] Agent da dung.
 pause
