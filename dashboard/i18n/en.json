@@ -178,7 +178,7 @@
   "audit_col_new": "New Value",
   "audit_empty": "No audit records yet.",
   "wipe_title": "Delete All My Child's Data",
-  "wipe_desc": "Permanently deletes all activity logs and extension requests for {name} on the Server and sends wipe_local_data to all enrolled Windows Agents.",
+  "wipe_desc": "Permanently delete all activity history, browsing logs, and time extension requests for {name} on both the server and all connected devices.",
   "wipe_btn": "Delete All My Child's Data",
   "modal_add_child_title": "Add Child Profile",
   "modal_child_name": "Child Name (Encrypted at Rest)",

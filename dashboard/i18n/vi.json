@@ -178,7 +178,7 @@
   "audit_col_new": "Giá trị mới",
   "audit_empty": "Chưa có bản ghi nhật ký nào.",
   "wipe_title": "Xóa toàn bộ dữ liệu của trẻ",
-  "wipe_desc": "Xóa vĩnh viễn toàn bộ lịch sử hoạt động và yêu cầu thêm giờ của {name} trên Server, đồng thời gửi lệnh wipe_local_data xuống mọi Windows Agent đã kết nối.",
+  "wipe_desc": "Xóa vĩnh viễn toàn bộ lịch sử hoạt động, nhật ký duyệt web và yêu cầu thêm giờ của {name} trên hệ thống lẫn trên các thiết bị đang kết nối.",
   "wipe_btn": "Xóa toàn bộ dữ liệu của trẻ",
   "modal_add_child_title": "Thêm hồ sơ trẻ",
   "modal_child_name": "Tên của trẻ (Mã hóa AES-GCM)",
