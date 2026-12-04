@@ -10,8 +10,8 @@ Windows 10/11 (x64) screen-time management, application control, and local DNS f
 ├── server/                 # FastAPI backend, Alembic migrations (SQLite WAL), Lab TLS CA generator, Seed script
 ├── dashboard/              # Mobile-responsive KidGate Dashboard & Child Activity View (Jinja2 + HTMX + Tailwind)
 ├── agent/                  # Windows Service (LocalSystem), Screen-Time Counter, SHA-256 App Control, DNS Proxy, Tray UI
-├── tests/                  # Automated pytest suite (18 unit tests + 8 integration tests)
-├── docs/                   # PRIVACY.md (data-mapping + child summary) & THREATMODEL.md (STRIDE 10 threats)
+├── tests/                  # Automated pytest suite (24 unit tests + 8 integration tests)
+├── docs/                   # PRIVACY.md, THREATMODEL.md (STRIDE + ASVS), AI_USAGE.md, Reports
 ├── .env.example            # Environment variable template
 └── README.md               # Clean Windows 10/11 setup guide
 ```
@@ -31,7 +31,8 @@ Windows 10/11 (x64) screen-time management, application control, and local DNS f
 3. Choose a mode from the menu:
    - **`[1]` Safe Test / Demo (`--dry-run`)**: Runs full Server + Agent + DNS Proxy + Tray UI with a dismissible simulated lock screen instead of locking Windows.
    - **`[2]` Production Mode**: Enforces real Windows `LockWorkStation()`.
-   - **`[3]` Server & Dashboard only** / **`[4]` Run automated `pytest` suite**.
+   - **`[3]` Server & Dashboard only (Parent PC)** / **`[4]` Run automated `pytest` suite**.
+   - **`[5]` Child Device Mode**: Runs **only** the Windows Agent + Tray UI (no local Server) and connects to a Parent's Server over LAN/VPN/Tunnel using Server URL + Pairing Code + TLS PIN.
 4. When the browser opens **`https://127.0.0.1:8443/login`**, accept the self-signed certificate warning, sign in with `parent@ogk.local` / `ParentPass123!`, go to **Devices & Commands → Generate Pairing Code**, and paste the 8-character code into the launcher.
 5. Press **`Ctrl + C`** in the Agent window when finished so Windows DNS settings are cleanly restored.
 
@@ -141,4 +142,5 @@ Includes **18 unit tests** and **8 integration tests** (26 total).
 
 ## Documentation
 - [Privacy Policy & Data Mapping](docs/PRIVACY.md)
-- [STRIDE Threat Model (10 Threats)](docs/THREATMODEL.md)
+- [STRIDE Threat Model & OWASP ASVS Checklist](docs/THREATMODEL.md)
+- [AI Usage Declaration](docs/AI_USAGE.md)
