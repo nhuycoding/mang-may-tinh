@@ -16,9 +16,75 @@
       }
     })();
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    tailwind.config = { darkMode: "class" };
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            serif: ['"Newsreader"', 'Georgia', 'serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
+          },
+          colors: {
+            slate: {
+              50: '#F7F5F0',
+              100: '#EFECE6',
+              200: '#E5E0D8',
+              300: '#D6CFC5',
+              400: '#9C948A',
+              500: '#6E675F',
+              600: '#575049',
+              700: '#3F3A34',
+              800: '#26231F',
+              900: '#1C1917',
+              950: '#141210',
+            },
+            indigo: {
+              50: '#F4EFEA',
+              100: '#E8DFD5',
+              200: '#D4C3B2',
+              300: '#BFA790',
+              400: '#A6896E',
+              500: '#7D6148',
+              600: '#6D543E',
+              700: '#594330',
+              800: '#463425',
+              900: '#34271B',
+            },
+            emerald: {
+              50: '#EEF6F1',
+              100: '#D6EBDD',
+              500: '#498B64',
+              600: '#3F7D58',
+              700: '#316345',
+              900: '#1D3B29',
+            },
+            amber: {
+              50: '#FDF6ED',
+              100: '#FAECD8',
+              300: '#E5BC84',
+              500: '#C47A34',
+              600: '#B46927',
+              700: '#92521C',
+            },
+            rose: {
+              50: '#FCF1F0',
+              100: '#F7DFDD',
+              200: '#EFC0BC',
+              500: '#C8524E',
+              600: '#B8423F',
+              700: '#963431',
+              800: '#782927',
+            }
+          }
+        }
+      }
+    };
   </script>
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
@@ -27,19 +93,28 @@
   </script>
   <style>
     html.dark { color-scheme: dark; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    h1, h2, .font-editorial {
+      font-family: 'Newsreader', Georgia, serif;
+      letter-spacing: -0.015em;
+    }
     .schedule-cell { transition: background-color 0.12s ease; }
   </style>
 </head>
 <body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen flex flex-col transition-colors">
   <!-- Top Navigation -->
-  <header class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
+  <header class="bg-[#FAF8F5]/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
     <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center shrink-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-indigo-600 dark:text-indigo-300 font-serif font-semibold text-sm flex items-center justify-center shrink-0">
           KG
         </div>
         <div class="truncate">
-          <div class="font-semibold text-slate-900 dark:text-slate-100 leading-tight truncate">KidGate</div>
+          <div class="font-editorial text-lg font-semibold text-slate-900 dark:text-slate-100 leading-none truncate">KidGate</div>
+          <div class="text-[10px] tracking-[0.18em] uppercase text-slate-500 dark:text-slate-400 mt-0.5">Studio</div>
         </div>
       </div>
 
@@ -115,8 +190,8 @@
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-    KidGate
+  <footer class="bg-[#FAF8F5] dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+    KidGate &middot; Open Guardian Kit
   </footer>
 
   <script src="/static/app.js?v=3"></script>

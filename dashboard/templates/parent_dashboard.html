@@ -60,24 +60,26 @@
   </div>
   {% else %}
 
-  <!-- Mobile-friendly Section Tabs -->
-  <div class="flex overflow-x-auto gap-2 pb-1 border-b border-slate-200 dark:border-slate-800" role="tablist">
-    <button onclick="switchTab('overview')" id="tab-btn-overview"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl bg-indigo-600 text-white whitespace-nowrap">
-      {{ t.tab_overview }}
-    </button>
-    <button onclick="switchTab('devices')" id="tab-btn-devices"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
-      {{ t.tab_devices }} ({{ devices | length }})
-    </button>
-    <button onclick="switchTab('policy')" id="tab-btn-policy"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
-      {{ t.tab_policy }} (v{{ policy.policy_version }})
-    </button>
-    <button onclick="switchTab('audit')" id="tab-btn-audit"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
-      {{ t.tab_audit }}
-    </button>
+  <!-- Segmented Pill Section Tabs (OptiCam Studio style) -->
+  <div class="flex overflow-x-auto pb-1">
+    <div class="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" role="tablist">
+      <button onclick="switchTab('overview')" id="tab-btn-overview"
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm whitespace-nowrap transition">
+        {{ t.tab_overview }}
+      </button>
+      <button onclick="switchTab('devices')" id="tab-btn-devices"
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap transition">
+        {{ t.tab_devices }} ({{ devices | length }})
+      </button>
+      <button onclick="switchTab('policy')" id="tab-btn-policy"
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap transition">
+        {{ t.tab_policy }} (v{{ policy.policy_version }})
+      </button>
+      <button onclick="switchTab('audit')" id="tab-btn-audit"
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap transition">
+        {{ t.tab_audit }}
+      </button>
+    </div>
   </div>
 
   <!-- =================================================================== -->
@@ -730,24 +732,24 @@ let usageChartInstance = null;
 function switchTab(name) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
   document.querySelectorAll(".tab-btn").forEach(b => {
-    b.classList.remove("bg-indigo-600", "text-white");
-    b.classList.add("text-slate-600", "dark:text-slate-300");
+    b.classList.remove("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm");
+    b.classList.add("text-slate-600", "dark:text-slate-400");
   });
   const panel = document.getElementById("tab-" + name);
   const btn = document.getElementById("tab-btn-" + name);
   if (panel) panel.classList.remove("hidden");
   if (btn) {
-    btn.classList.add("bg-indigo-600", "text-white");
-    btn.classList.remove("text-slate-600", "dark:text-slate-300");
+    btn.classList.add("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm");
+    btn.classList.remove("text-slate-600", "dark:text-slate-400");
   }
 }
 
 function getChartThemeColors() {
   const dark = document.documentElement.classList.contains("dark");
   return {
-    tick: dark ? "#cbd5e1" : "#475569",
-    grid: dark ? "rgba(148, 163, 184, 0.15)" : "rgba(148, 163, 184, 0.25)",
-    bar: dark ? "#6366f1" : "#4f46e5",
+    tick: dark ? "#C6BFB5" : "#6E675F",
+    grid: dark ? "rgba(156, 148, 138, 0.14)" : "rgba(110, 103, 95, 0.12)",
+    bar: dark ? "#A6896E" : "#6D543E",
   };
 }
 
