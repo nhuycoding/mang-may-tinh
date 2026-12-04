@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}{{ t.dash_title }}{% endblock %}
 
 {% block content %}
@@ -9,10 +9,10 @@
       <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">{{ t.dash_title }}</h1>
       <p class="text-sm text-slate-500 dark:text-slate-400">{{ t.dash_subtitle }}</p>
     </div>
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2.5">
       {% if children %}
       <select id="child-selector" onchange="window.location.href='/dashboard?child_id=' + this.value"
-              class="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2 text-sm font-medium">
+              class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 pl-3 pr-8 py-2 text-sm font-medium shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
         {% for c in children %}
         <option value="{{ c.id }}" {% if selected_child and c.id == selected_child.id %}selected{% endif %}>
           {{ c.name }} ({{ t.dash_ages }} {{ c.age_group }})
@@ -21,18 +21,18 @@
       </select>
       {% endif %}
       <button onclick="document.getElementById('add-child-modal').classList.remove('hidden')"
-              class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">
+              class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shadow-sm transition">
         {{ t.dash_add_child }}
       </button>
       {% if selected_child %}
       {% if policy_payload and policy_payload.parent_pause_until %}
       <button onclick="toggleParentPause({{ selected_child.id }}, true)"
-              class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+              class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium shadow-sm transition">
         {{ t.pause_btn_resume }}
       </button>
       {% else %}
       <button onclick="toggleParentPause({{ selected_child.id }}, false)"
-              class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold">
+              class="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-medium shadow-sm transition">
         {{ t.pause_btn_2h }}
       </button>
       {% endif %}
@@ -54,7 +54,7 @@
   {% endif %}
 
   {% if not selected_child %}
-  <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center">
+  <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center">
     <h2 class="text-lg font-semibold text-slate-800 dark:text-slate-100">{{ t.dash_no_child_title }}</h2>
     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">{{ t.dash_no_child_desc }}</p>
   </div>
@@ -88,37 +88,37 @@
   <div id="tab-overview" class="tab-panel space-y-6">
     <!-- KPI Row -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_used_today }}</div>
-        <div class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_used_today }}</div>
+        <div class="text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums">
           {{ (summary.used_today_sec / 60) | round(1) }} <span class="text-sm font-normal text-slate-500 dark:text-slate-400">{{ t.unit_min }}</span>
         </div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.kpi_quota }}: {{ (summary.daily_quota_sec / 60) | round(0) | int }} {{ t.unit_min }}</div>
       </div>
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_remaining_today }}</div>
-        <div class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_remaining_today }}</div>
+        <div class="text-2xl font-semibold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums">
           {{ (summary.remaining_today_sec / 60) | round(1) }} <span class="text-sm font-normal text-slate-500 dark:text-slate-400">{{ t.unit_min }}</span>
         </div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.kpi_policy }} v{{ policy.policy_version }}</div>
       </div>
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_blocked_7d }}</div>
-        <div class="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">{{ summary.block_counts.total }}</div>
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_blocked_7d }}</div>
+        <div class="text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums">{{ summary.block_counts.total }}</div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">
           {{ summary.block_counts.blocked_apps }} {{ t.kpi_apps }} &bull; {{ summary.block_counts.blocked_domains }} {{ t.kpi_sites }}
         </div>
       </div>
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_extension_requests }}</div>
-        <div class="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">{{ summary.pending_extension_requests }}</div>
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_extension_requests }}</div>
+        <div class="text-2xl font-semibold text-indigo-600 dark:text-indigo-400 mt-1.5 tabular-nums">{{ summary.pending_extension_requests }}</div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.kpi_pending_review }}</div>
       </div>
     </div>
 
     <!-- Chart + Extension Requests Queue -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <div class="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="lg:col-span-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.chart_7day_title }}</h2>
           <div class="flex items-center gap-2">
@@ -137,7 +137,7 @@
         </div>
       </div>
 
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.ext_queue_title }}</h2>
           <button hx-get="/dashboard/partials/extensions?child_id={{ selected_child.id }}"
@@ -153,7 +153,7 @@
     </div>
 
     <!-- Reward Tasks (F1 CO THI TOT) -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
       <div>
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.task_title }}</h2>
         <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.task_desc }}</p>
@@ -213,7 +213,7 @@
     </div>
 
     <!-- Transparent Parent Snapshot -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.snap_title }}</h2>
@@ -236,7 +236,7 @@
 
     <!-- Top 10 Apps & Top 10 Domains -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-3">{{ t.top_apps_title }}</h2>
         {% if summary.top_apps %}
         <div class="overflow-x-auto">
@@ -267,7 +267,7 @@
         {% endif %}
       </div>
 
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-3">{{ t.top_domains_title }}</h2>
         {% if summary.top_domains %}
         <div class="overflow-x-auto">
@@ -300,7 +300,7 @@
   <!-- =================================================================== -->
   <div id="tab-devices" class="tab-panel hidden space-y-6">
     <!-- Pairing Code Generator -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.enroll_title }}</h2>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{{ t.enroll_desc }}</p>
@@ -317,7 +317,7 @@
     <!-- Enrolled Devices List -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       {% for dev in devices %}
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex items-start justify-between gap-2">
           <div>
             <h3 class="font-bold text-slate-900 dark:text-slate-100">{{ dev.device_name }}</h3>
@@ -363,7 +363,7 @@
         {% endif %}
       </div>
       {% else %}
-      <div class="md:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+      <div class="md:col-span-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
         {{ t.dev_empty.replace('{name}', selected_child.name) }}
       </div>
       {% endfor %}
@@ -376,7 +376,7 @@
   <div id="tab-policy" class="tab-panel hidden space-y-6">
     <form id="policy-form" class="space-y-6">
       <!-- Quotas & Offline Behavior -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-4">{{ t.pol_quotas_title }}</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div>
@@ -435,7 +435,7 @@
       </div>
 
       <!-- 7x48 Weekly Schedule Matrix -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.pol_schedule_title }}</h2>
@@ -458,7 +458,7 @@
       </div>
 
       <!-- Website Filtering & SafeSearch (F2) -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.pol_web_title }}</h2>
@@ -507,7 +507,7 @@
       </div>
 
       <!-- Application Rules (Name + SHA-256) -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.pol_app_title }}</h2>
@@ -522,7 +522,7 @@
       </div>
 
       <!-- Per-Group App Budgets (F1 NEN CO) -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.grp_title }}</h2>
@@ -549,7 +549,7 @@
   <!-- TAB 4: AUDIT LOG & PRIVACY WIPE                                     -->
   <!-- =================================================================== -->
   <div id="tab-audit" class="tab-panel hidden space-y-6">
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
       <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-1">{{ t.audit_title }}</h2>
       <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">{{ t.audit_desc }}</p>
       <div class="overflow-x-auto">
@@ -583,7 +583,7 @@
     </div>
 
     <!-- TOTP Two-Factor Authentication (F5) -->
-    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-3">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 class="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -637,7 +637,7 @@
 
   <!-- Floating Family Chat Bubble & Popup -->
   <div id="family-chat-widget" class="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
-    <div id="family-chat-popup" class="hidden w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col">
+    <div id="family-chat-popup" class="hidden w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col">
       <div class="flex items-center justify-between px-4 py-3 bg-indigo-600 text-white">
         <div>
           <h3 class="text-sm font-bold leading-tight">{{ t.chat_title }} — {{ selected_child.name }}</h3>
@@ -671,7 +671,7 @@
 
 <!-- Add Child Modal -->
 <div id="add-child-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
-  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl">
+  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-6 shadow-xl">
     <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100 mb-4">{{ t.modal_add_child_title }}</h2>
     <form id="add-child-form" class="space-y-3">
       <div>
@@ -1344,3 +1344,4 @@ if (addChildForm) {
 }
 </script>
 {% endblock %}
+
