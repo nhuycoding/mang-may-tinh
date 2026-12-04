@@ -247,19 +247,25 @@ exit /b 0
 :: Ham tim Python 3.11+ va tao .venv
 :: ============================================================================
 :setup_venv
-echo [Setup 1/4] Dang tim Python 3.11+ va tao moi truong ao .venv...
+echo [Setup 1/4] Dang tim Python 3.11+ (Windows chuan) va tao moi truong ao .venv...
 set "SYS_PY="
 
-for /f "delims=" %%p in ('powershell -NoProfile -Command "$cands = @(); try { $p = & py -3 -c 'import sys; print(sys.executable)' 2>$null; if ($p) { $cands += $p } } catch {}; $cands += (Get-ChildItem \"$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe\" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName); $cands += (Get-Command python -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*WindowsApps*' } | Select-Object -ExpandProperty Source); $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1"') do set "SYS_PY=%%p"
+for /f "delims=" %%p in ('powershell -NoProfile -Command "$cands = @(); $cands += (Get-ChildItem \"$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe\" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName); $cands += (Get-ChildItem \"$env:ProgramFiles\Python3*\python.exe\" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName); $cands += (Get-ChildItem \"C:\Python3*\python.exe\" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName); try { $p = & py -3 -c 'import sys; print(sys.executable)' 2>$null; if ($p) { $cands += $p } } catch {}; $cands += (Get-Command python -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source); $cands | Where-Object { $_ -and (Test-Path $_) -and ($_ -notmatch 'WindowsApps|msys64|mingw|ucrt64|clang64|cygwin|Git\\usr') } | Where-Object { try { $ok = & $_ -c 'import sys, venv; print(1 if sys.platform==\"win32\" and sys.version_info>=(3,11) else 0)' 2>$null; $ok -eq '1' } catch { $false } } | Select-Object -First 1"') do set "SYS_PY=%%p"
 
 if "!SYS_PY!"=="" (
-    echo [LOI] Khong tim thay Python 3.11+! Hay cai Python tu https://www.python.org/downloads/
-    echo       ^(Nho tick chon "Add Python to PATH" khi cai dat.^)
+    echo [LOI] Khong tim thay Python 3.11+ ban Windows chuan!
+    echo       Luu y: Bo qua Python cua MSYS2/MinGW/WindowsApps vi khong ho tro Windows Service.
+    echo       Hay cai Python 3.11+ tu https://www.python.org/downloads/ ^(tick "Add Python to PATH"^).
     exit /b 1
 )
 if not exist "!SYS_PY!" (
     echo [LOI] Khong tim thay file Python tai: !SYS_PY!
     exit /b 1
+)
+
+if exist ".venv" (
+    echo       Dang don dep thu muc .venv cu bi loi...
+    rmdir /s /q ".venv"
 )
 
 echo       Dang dung Python: !SYS_PY!
@@ -268,12 +274,18 @@ if errorlevel 1 (
     echo [LOI] Khong tao duoc .venv!
     exit /b 1
 )
+if not exist ".venv\Scripts\python.exe" (
+    echo [LOI] Moi truong .venv khong co Scripts\python.exe!
+    rmdir /s /q ".venv"
+    exit /b 1
+)
 
 echo [Setup 1/4] Dang cai dat thu vien tu requirements.txt ^(co the mat 1-3 phut^)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r server\requirements.txt -r agent\requirements.txt
 if errorlevel 1 (
     echo [LOI] Cai dat thu vien that bai! Kiem tra ket noi mang va thu lai.
+    rmdir /s /q ".venv"
     exit /b 1
 )
 exit /b 0
