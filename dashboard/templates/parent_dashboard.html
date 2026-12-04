@@ -1208,20 +1208,25 @@ function toggleSnapshotPreview(show) {
   collapsed.classList.toggle("hidden", show);
 }
 
-function renderSnapshotData(snap) {
+function renderSnapshotData(snap, autoExpand = true) {
   const emptyMsg = document.getElementById("snap-empty-msg");
   const wrap = document.getElementById("snap-img-wrap");
   const img = document.getElementById("snap-img");
   const timeLbl = document.getElementById("snap-time-lbl");
+  const collapsed = document.getElementById("snap-collapsed-bar");
   if (!snap || !img || !wrap) return;
   lastSnapshotId = snap.id;
   img.src = snap.image_b64;
   const tStr = new Date(snap.created_at).toLocaleString();
   timeLbl.textContent = `${tr("snap_captured_at")}: ${tStr}`;
   if (emptyMsg) emptyMsg.classList.add("hidden");
-  const collapsed = document.getElementById("snap-collapsed-bar");
-  if (collapsed) collapsed.classList.add("hidden");
-  wrap.classList.remove("hidden");
+  if (autoExpand) {
+    if (collapsed) collapsed.classList.add("hidden");
+    wrap.classList.remove("hidden");
+  } else {
+    wrap.classList.add("hidden");
+    if (collapsed) collapsed.classList.remove("hidden");
+  }
 }
 
 async function loadLatestSnapshot() {
@@ -1229,7 +1234,7 @@ async function loadLatestSnapshot() {
   try {
     const res = await apiFetch(`/commands/snapshot/${SELECTED_CHILD_ID}/latest`);
     if (res && res.snapshot) {
-      renderSnapshotData(res.snapshot);
+      renderSnapshotData(res.snapshot, false);
     }
   } catch (_) {}
 }
