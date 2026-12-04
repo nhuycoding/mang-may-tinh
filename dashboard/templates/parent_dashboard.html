@@ -64,19 +64,19 @@
   <div class="flex overflow-x-auto pb-1">
     <div class="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" role="tablist">
       <button onclick="switchTab('overview')" id="tab-btn-overview"
-              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm whitespace-nowrap transition">
+              class="tab-btn px-4 py-1.5 text-sm font-semibold rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
         {{ t.tab_overview }}
       </button>
       <button onclick="switchTab('devices')" id="tab-btn-devices"
-              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap transition">
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
         {{ t.tab_devices }} ({{ devices | length }})
       </button>
       <button onclick="switchTab('policy')" id="tab-btn-policy"
-              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap transition">
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
         {{ t.tab_policy }} (v{{ policy.policy_version }})
       </button>
       <button onclick="switchTab('audit')" id="tab-btn-audit"
-              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap transition">
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
         {{ t.tab_audit }}
       </button>
     </div>
@@ -795,15 +795,15 @@ function toggleAuditLogs() {
 function switchTab(name) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
   document.querySelectorAll(".tab-btn").forEach(b => {
-    b.classList.remove("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm");
-    b.classList.add("text-slate-600", "dark:text-slate-400");
+    b.classList.remove("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm", "font-semibold");
+    b.classList.add("text-slate-600", "dark:text-slate-400", "font-medium");
   });
   const panel = document.getElementById("tab-" + name);
   const btn = document.getElementById("tab-btn-" + name);
   if (panel) panel.classList.remove("hidden");
   if (btn) {
-    btn.classList.add("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm");
-    btn.classList.remove("text-slate-600", "dark:text-slate-400");
+    btn.classList.add("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm", "font-semibold");
+    btn.classList.remove("text-slate-600", "dark:text-slate-400", "font-medium");
   }
 }
 
