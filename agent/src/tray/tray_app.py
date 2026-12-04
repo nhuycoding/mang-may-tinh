@@ -74,16 +74,25 @@ logger = logging.getLogger("ogk.tray")
 
 
 def _create_tray_icon_image(has_unread: bool = False) -> Image.Image:
-    """Create a visible 64x64 shield icon for the Windows System Tray."""
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    """Create a crisp 64x64 KidGate shield-gate icon for the Windows System Tray."""
+    # Draw at 2x (128x128) and downsample with LANCZOS for crisp anti-aliased edges
+    img = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle([4, 4, 60, 60], radius=14, fill=(79, 70, 229, 255))
-    draw.ellipse([18, 16, 46, 44], fill=(255, 255, 255, 255))
-    draw.ellipse([24, 22, 40, 38], fill=(79, 70, 229, 255))
+    # Espresso Brown rounded square (#6D543E)
+    draw.rounded_rectangle([6, 6, 122, 122], radius=30, fill=(109, 84, 62, 255))
+    # Outer shield outline (#FAF8F5)
+    shield_pts = [(64, 26), (96, 40), (96, 66), (82, 92), (64, 104), (46, 92), (32, 66), (32, 40)]
+    draw.polygon(shield_pts, outline=(250, 248, 245, 255), width=6)
+    # Inner gate arch
+    draw.arc([50, 50, 78, 78], start=180, end=360, fill=(250, 248, 245, 255), width=6)
+    draw.line([(53, 64), (53, 86)], fill=(250, 248, 245, 255), width=6)
+    draw.line([(75, 64), (75, 86)], fill=(250, 248, 245, 255), width=6)
+    # Guiding star dot (#E5BC84)
+    draw.ellipse([59, 58, 69, 68], fill=(229, 188, 132, 255))
     if has_unread:
-        draw.ellipse([40, 2, 62, 24], fill=(255, 255, 255, 255))
-        draw.ellipse([43, 5, 59, 21], fill=(239, 68, 68, 255))
-    return img
+        draw.ellipse([80, 4, 124, 48], fill=(255, 255, 255, 255))
+        draw.ellipse([86, 10, 118, 42], fill=(220, 38, 38, 255))
+    return img.resize((64, 64), Image.Resampling.LANCZOS)
 
 
 class OGKTrayApp:
