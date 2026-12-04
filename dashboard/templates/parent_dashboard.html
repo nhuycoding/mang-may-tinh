@@ -146,7 +146,9 @@
             {{ t.ext_refresh }}
           </button>
         </div>
-        <div id="extensions-container">
+        <div id="extensions-container"
+             hx-get="/dashboard/partials/extensions?child_id={{ selected_child.id }}"
+             hx-trigger="every 4s[document.visibilityState==='visible']">
           {% include "partials/extensions.html" %}
         </div>
       </div>
