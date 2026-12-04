@@ -220,12 +220,17 @@ class ScreenTimeEngine:
         bonus_sec: int,
         usage_date: str,
         group_used_sec: dict[str, int] | None = None,
+        force_locked: bool = False,
     ) -> None:
         self.used_sec = float(max(0, used_sec))
         self.bonus_sec = max(0, bonus_sec)
         self.usage_date = usage_date
         if group_used_sec:
             self.group_used_sec = {k: float(max(0, v)) for k, v in group_used_sec.items()}
+        self.force_locked = bool(force_locked)
+        if self.force_locked:
+            self.is_locked = True
+            self.last_lock_reason = "Locked remotely by parent."
         self._last_mono = self._monotonic()
         self._last_wall = self._wall_time()
 

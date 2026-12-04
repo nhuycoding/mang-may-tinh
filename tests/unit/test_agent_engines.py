@@ -360,3 +360,38 @@ def test_screentime_app_group_budgets_independent_counters():
     rules = eng.tick_app_groups(pol, "renamed_study.exe", 2700.0, active_sha256="a" * 64)
     assert any(r["name"] == "game.exe" and r["action"] == "block" for r in rules)
     assert any(r["sha256"] == "a" * 64 and r["action"] == "block" for r in rules)
+
+
+def test_force_locked_persists_across_reboot(tmp_path: Path):
+    from agent.src.storage.db import AgentLocalDB
+    from agent.src.storage.repository import AgentRepository
+
+    db_path = tmp_path / "ogk_agent.db"
+    db1 = AgentLocalDB(db_path)
+    repo1 = AgentRepository(db1)
+    assert repo1.get_force_locked() is False
+
+    repo1.set_force_locked(True)
+    assert repo1.get_force_locked() is True
+
+    # Simulate PC reboot / Agent process restart with a fresh DB + Repository + ScreenTimeEngine
+    db2 = AgentLocalDB(db_path)
+    repo2 = AgentRepository(db2)
+    assert repo2.get_force_locked() is True
+
+    engine = ScreenTimeEngine()
+    engine.load_persisted_state(
+        used_sec=0,
+        bonus_sec=0,
+        usage_date="2026-12-04",
+        force_locked=repo2.get_force_locked(),
+    )
+    assert engine.force_locked is True
+    assert engine.is_locked is True
+
+    res = engine.tick({"daily_quota_minutes": 120, "schedule_grid_json": {"0": "1" * 48}}, None)
+    assert res.should_lock is True
+    assert res.is_locked is True
+
+    repo2.set_force_locked(False)
+    assert repo2.get_force_locked() is False

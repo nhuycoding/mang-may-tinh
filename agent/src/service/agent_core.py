@@ -427,6 +427,7 @@ class AgentCore:
             lock_reason = "Locked remotely by parent."
             self.screentime.force_locked = True
             self.screentime.is_locked = True
+            self.repo.set_force_locked(True)
             self._notified_lock_reason = lock_reason
             self.push_notification("Device Locked", "Parent remotely locked this computer.", "warning")
             if self._identity:
@@ -442,6 +443,7 @@ class AgentCore:
         elif cmd_type == "unlock":
             self.screentime.force_locked = False
             self.screentime.is_locked = False
+            self.repo.set_force_locked(False)
             self._notified_lock_reason = None
             with self._dry_run_overlay_lock:
                 self._dry_run_dismissed_condition = None
@@ -455,6 +457,8 @@ class AgentCore:
             self.db.wipe_all_local_data()
             self.screentime.used_sec = 0.0
             self.screentime.bonus_sec = 0
+            self.screentime.force_locked = False
+            self.repo.set_force_locked(False)
             self.push_notification("Data Wiped", "Parent deleted local activity data.", "info")
         elif cmd_type == "take_snapshot":
             self._snapshot_requested = True
@@ -710,11 +714,13 @@ class AgentCore:
         # Load persisted daily usage & cached policy for immediate offline enforcement
         usage = self.repo.get_daily_usage(self.screentime.usage_date)
         group_usage = self.repo.get_app_group_usage(self.screentime.usage_date)
+        persisted_force_locked = self.repo.get_force_locked()
         self.screentime.load_persisted_state(
             used_sec=usage["used_sec"],
             bonus_sec=usage["bonus_sec"],
             usage_date=usage["usage_date"],
             group_used_sec=group_usage,
+            force_locked=persisted_force_locked,
         )
         cached_policy = self.repo.get_cached_policy()
         if cached_policy:

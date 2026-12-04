@@ -305,6 +305,24 @@ class AgentRepository:
             )
             conn.commit()
 
+    def get_force_locked(self) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM agent_state WHERE key = 'force_locked'"
+            ).fetchone()
+        return bool(row and row["value"] == "1")
+
+    def set_force_locked(self, locked: bool) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agent_state (key, value) VALUES ('force_locked', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                ("1" if locked else "0",),
+            )
+            conn.commit()
+
     def get_app_group_usage(self, usage_date: str) -> dict[str, int]:
         with self.db.connect() as conn:
             rows = conn.execute(

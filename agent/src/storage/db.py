@@ -103,6 +103,11 @@ CREATE TABLE IF NOT EXISTS audit_log_cache (
 );
 
 CREATE INDEX IF NOT EXISTS ix_audit_log_cache_ts ON audit_log_cache (timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS agent_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
