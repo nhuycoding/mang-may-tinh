@@ -147,7 +147,7 @@ def human_audit_summary(action: str | None, new_value_json: str | None, lang: st
         return f"Parent granted +{mins} extra minutes today" if is_en else f"Phụ huynh đã cộng thêm +{mins} phút sử dụng hôm nay"
     if act == "command.wipe_local_data":
         return "Sent command to clear cached logs on device" if is_en else "Đã gửi lệnh xóa dữ liệu nhật ký cục bộ trên máy"
-    if act == "command.take_snapshot":
+    if act in ("device.snapshot_requested", "command.take_snapshot"):
         n_dev = data.get("devices_notified", 1)
         return (
             f"Requested a transparent screen snapshot from {n_dev} device(s)"
