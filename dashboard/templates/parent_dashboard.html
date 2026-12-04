@@ -228,8 +228,24 @@
       <div id="snap-preview-box" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 text-center">
         <p id="snap-empty-msg" class="text-xs text-slate-500 dark:text-slate-400">{{ t.snap_empty }}</p>
         <div id="snap-img-wrap" class="hidden space-y-2">
-          <div id="snap-time-lbl" class="text-xs font-medium text-slate-500 dark:text-slate-400"></div>
+          <div class="flex items-center justify-between gap-2">
+            <div id="snap-time-lbl" class="text-xs font-medium text-slate-500 dark:text-slate-400"></div>
+            <button type="button" onclick="toggleSnapshotPreview(false)"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition">
+              <span>{% if lang == 'vi' %}Ẩn ảnh{% else %}Hide{% endif %}</span>
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
           <img id="snap-img" src="" alt="Screen snapshot" class="max-h-96 mx-auto rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer" onclick="window.open(this.src, '_blank')" />
+        </div>
+        <div id="snap-collapsed-bar" class="hidden flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span>{% if lang == 'vi' %}Ảnh chụp màn hình đang được thu gọn.{% else %}Screen snapshot is hidden.{% endif %}</span>
+          <button type="button" onclick="toggleSnapshotPreview(true)"
+                  class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium transition">
+            {% if lang == 'vi' %}Hiện ảnh{% else %}Show{% endif %}
+          </button>
         </div>
       </div>
     </div>
@@ -1184,6 +1200,14 @@ async function deleteRewardTask(taskId) {
 
 let lastSnapshotId = 0;
 
+function toggleSnapshotPreview(show) {
+  const wrap = document.getElementById("snap-img-wrap");
+  const collapsed = document.getElementById("snap-collapsed-bar");
+  if (!wrap || !collapsed) return;
+  wrap.classList.toggle("hidden", !show);
+  collapsed.classList.toggle("hidden", show);
+}
+
 function renderSnapshotData(snap) {
   const emptyMsg = document.getElementById("snap-empty-msg");
   const wrap = document.getElementById("snap-img-wrap");
@@ -1195,6 +1219,8 @@ function renderSnapshotData(snap) {
   const tStr = new Date(snap.created_at).toLocaleString();
   timeLbl.textContent = `${tr("snap_captured_at")}: ${tStr}`;
   if (emptyMsg) emptyMsg.classList.add("hidden");
+  const collapsed = document.getElementById("snap-collapsed-bar");
+  if (collapsed) collapsed.classList.add("hidden");
   wrap.classList.remove("hidden");
 }
 
