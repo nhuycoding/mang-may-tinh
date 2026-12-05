@@ -202,11 +202,10 @@ if "!DO_CHILD_ENROLL!"=="1" (
         pause
         exit /b 1
     )
-    set /p "PIN=3. Ma PIN TLS cua Server (server_cert_sha256): "
+    set /p "PIN=3. Ma PIN TLS (neu dung link Cloudflare/ngrok/domain HTTPS thi nhan [Enter], dung IP LAN thi dan PIN): "
     if "!PIN!"=="" (
-        echo [LOI] Ban chua nhap ma PIN TLS!
-        pause
-        exit /b 1
+        set "PIN=AUTO"
+        echo    -^> Dang dung che do AUTO ^(tu xac minh chung chi CA cong cong^).
     )
     echo.
     echo [Agent] Dang ghep doi voi Server !SERVER_URL! ...
