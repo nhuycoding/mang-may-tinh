@@ -1,0 +1,34 @@
+@echo off
+setlocal EnableExtensions EnableDelayedExpansion
+chcp 65001 >nul
+title KidGate - Go che do chay ngam (Windows Service)
+cd /d "%~dp0"
+
+echo ============================================================================
+echo   KidGate - Go bo che do chay ngam Windows Service (OGKAgent)
+echo ============================================================================
+echo.
+echo Script nay se:
+echo   1. Xac thuc mat khau Phu huynh de chong tre em tu go bo.
+echo   2. Khoi phuc DNS mang ve tu dong (DHCP).
+echo   3. Dung va xoa Windows Service OGKAgent + tat Tray UI khoi dong cung Windows.
+echo.
+
+set "PY_EXE=%~dp0.venv\Scripts\python.exe"
+if not exist "!PY_EXE!" set "PY_EXE=python"
+
+set "PURGE_FLAG="
+set /p "PURGE=Ban co muon xoa luon du lieu ghep doi cu (C:\ProgramData\OGK-Agent)? (y/N): "
+if /i "!PURGE!"=="y" set "PURGE_FLAG=-PurgeData"
+
+echo.
+echo [KidGate] Dang mo PowerShell voi quyen Administrator de go bo...
+echo           (Hay nhap mat khau Phu huynh trong cua so PowerShell neu duoc hoi)
+echo.
+
+powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoExit -ExecutionPolicy Bypass -File \"%~dp0agent\scripts\uninstall_agent.ps1\" -PythonExe \"!PY_EXE!\" -ProjectRoot \"%~dp0\" !PURGE_FLAG!'"
+
+echo.
+echo [OK] Hoan tat! Neu cua so PowerShell bao thanh cong, may da duoc go che do chay ngam.
+pause
+exit /b 0
