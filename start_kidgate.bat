@@ -221,8 +221,9 @@ if "!DO_CHILD_ENROLL!"=="1" (
 echo.
 echo Chon che do chay tren May Tre em:
 echo   [1] Test an toan (Dry-Run: gia lap man hinh khoa, khong khoa Windows that^)
-echo   [2] Chay thuc te (Khoa Windows that khi het gio / ngoai lich / lenh tu xa^)
-set /p "CHILD_RUN_MODE=Nhap lua chon (1/2, mac dinh 2): "
+echo   [2] Chay tam trong CMD (Khoa Windows that, nhung tat CMD / Restart se dung^)
+echo   [3] Cai chay ngam vinh vien (Windows Service: tat CMD / Restart van giu kiem soat & lock^)
+set /p "CHILD_RUN_MODE=Nhap lua chon (1/2/3, mac dinh 2): "
 if "!CHILD_RUN_MODE!"=="" set "CHILD_RUN_MODE=2"
 
 echo.
@@ -231,8 +232,18 @@ if "!CHILD_RUN_MODE!"=="1" (
     echo         Nhan Ctrl+C hoac dong cua so de dung Agent va khoi phuc DNS.
     echo.
     ".venv\Scripts\python.exe" -m agent.main --console --dry-run
+) else if "!CHILD_RUN_MODE!"=="3" (
+    echo [Agent] Dang cai dat OGKAgent lam Windows Service chay ngam vinh vien...
+    echo         ^(Se hien hop thoai UAC xin quyen Administrator neu can^)
+    echo         De go bo sau nay, chay: agent\scripts\uninstall_agent.ps1
+    echo.
+    powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-ExecutionPolicy Bypass -File \"%~dp0agent\scripts\install_agent.ps1\" -PythonExe \"%~dp0.venv\Scripts\python.exe\" -ProjectRoot \"%~dp0\" -ConfigureLocalDNS'"
+    echo.
+    echo [OK] Da cai dat Windows Service OGKAgent! Tu nay Restart may hay dong CMD van hoat dong ngam.
+    echo      Khoi dong Tray UI ngay bay gio...
+    start "KidGate Tray UI" /D "%~dp0" /MIN ".venv\Scripts\python.exe" -m agent.src.tray.tray_app
 ) else (
-    echo [Agent] Dang khoi dong May Tre em (Che do THUC TE^) + Tray UI...
+    echo [Agent] Dang khoi dong May Tre em (Che do THUC TE trong CMD^) + Tray UI...
     echo         Nhan Ctrl+C hoac dong cua so de dung Agent va khoi phuc DNS.
     echo.
     ".venv\Scripts\python.exe" -m agent.main --console
