@@ -383,7 +383,7 @@ def test_force_locked_persists_across_reboot(tmp_path: Path):
     engine.load_persisted_state(
         used_sec=0,
         bonus_sec=0,
-        usage_date="2026-12-04",
+        usage_date=engine.usage_date,
         force_locked=repo2.get_force_locked(),
     )
     assert engine.force_locked is True
