@@ -2,12 +2,28 @@
 {% block title %}{{ t.dash_title }}{% endblock %}
 
 {% block content %}
+{% set active_devices = devices | rejectattr('is_revoked') | list if devices else [] %}
+{% set primary_dev = active_devices[0] if active_devices else none %}
 <div class="space-y-6">
   <!-- Header & Child Selector -->
   <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
     <div>
-      <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">{{ t.dash_title }}</h1>
-      <p class="text-sm text-slate-500 dark:text-slate-400">{{ t.dash_subtitle }}</p>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">{{ t.dash_title }}</h1>
+        {% if selected_child and primary_dev %}
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border
+          {% if primary_dev.status == 'online' %}bg-emerald-50 dark:bg-emerald-900/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300
+          {% elif primary_dev.status == 'locked' %}bg-rose-50 dark:bg-rose-900/30 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300
+          {% else %}bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300{% endif %}">
+          <span class="w-1.5 h-1.5 rounded-full
+            {% if primary_dev.status == 'online' %}bg-emerald-500 animate-pulse
+            {% elif primary_dev.status == 'locked' %}bg-rose-500
+            {% else %}bg-slate-400{% endif %}"></span>
+          {{ t['status_' + primary_dev.status] | default(primary_dev.status) }}
+        </span>
+        {% endif %}
+      </div>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{{ t.dash_subtitle }}</p>
     </div>
     <div class="flex flex-wrap items-center gap-2.5">
       {% if children %}
@@ -19,6 +35,20 @@
         </option>
         {% endfor %}
       </select>
+      {% endif %}
+      {% if selected_child and primary_dev %}
+        {% if primary_dev.status == 'locked' %}
+        <button type="button" onclick="quickToggleDeviceLock('{{ primary_dev.id }}', 'unlock')"
+                class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium shadow-sm transition">
+          {{ t.dev_unlock }}
+        </button>
+        {% else %}
+        <button type="button" onclick="quickToggleDeviceLock('{{ primary_dev.id }}', 'lock_now')"
+                {% if policy_payload and policy_payload.parent_pause_until %}disabled title="{{ t.pause_active_banner }}"{% endif %}
+                class="px-3.5 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-sm font-medium shadow-sm transition {% if policy_payload and policy_payload.parent_pause_until %}opacity-50 cursor-not-allowed{% endif %}">
+          {{ t.dev_lock_now }}
+        </button>
+        {% endif %}
       {% endif %}
       <button onclick="document.getElementById('add-child-modal').classList.remove('hidden')"
               class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shadow-sm transition">
@@ -88,12 +118,22 @@
   <div id="tab-overview" class="tab-panel space-y-6">
     <!-- KPI Row -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {% set raw_pct = ((summary.used_today_sec / summary.daily_quota_sec) * 100) if summary.daily_quota_sec > 0 else 0 %}
+      {% set used_pct = 100 if raw_pct > 100 else (0 if raw_pct < 0 else raw_pct) %}
       <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_used_today }}</div>
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_used_today }}</div>
+          <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">{{ used_pct | round(0) | int }}%</span>
+        </div>
         <div class="text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums">
           {{ (summary.used_today_sec / 60) | round(1) }} <span class="text-sm font-normal text-slate-500 dark:text-slate-400">{{ t.unit_min }}</span>
         </div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.kpi_quota }}: {{ (summary.daily_quota_sec / 60) | round(0) | int }} {{ t.unit_min }}</div>
+        <div class="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden mt-2.5">
+          <div class="h-full rounded-full transition-all duration-300
+            {% if used_pct >= 90 %}bg-rose-500{% elif used_pct >= 75 %}bg-amber-500{% else %}bg-indigo-600{% endif %}"
+            style="width: {{ used_pct | round(1) }}%"></div>
+        </div>
       </div>
       <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
         <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_remaining_today }}</div>
@@ -214,22 +254,27 @@
       </div>
     </div>
 
-    <!-- Transparent Parent Snapshot -->
-    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
+    <!-- Transparent Parent Snapshot (Compact Bar when collapsed) -->
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 px-5 py-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)] space-y-3">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.snap_title }}</h2>
           <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.snap_desc }}</p>
         </div>
-        <button type="button" id="snap-btn" onclick="requestChildSnapshot()"
-                class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0 self-start sm:self-auto">
-          {{ t.snap_btn }}
-        </button>
+        <div class="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+          <button type="button" id="snap-show-btn" onclick="toggleSnapshotPreview(true)"
+                  class="hidden px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition">
+            {% if lang == 'vi' %}Hiện ảnh gần nhất{% else %}Show latest{% endif %}
+          </button>
+          <button type="button" id="snap-btn" onclick="requestChildSnapshot()"
+                  class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shadow-sm transition">
+            {{ t.snap_btn }}
+          </button>
+        </div>
       </div>
       <div id="snap-status" class="hidden text-xs font-medium text-indigo-600 dark:text-indigo-400"></div>
-      <div id="snap-preview-box" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 text-center">
-        <p id="snap-empty-msg" class="text-xs text-slate-500 dark:text-slate-400">{{ t.snap_empty }}</p>
-        <div id="snap-img-wrap" class="hidden space-y-2">
+      <div id="snap-preview-box" class="hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 text-center">
+        <div id="snap-img-wrap" class="space-y-2">
           <div class="flex items-center justify-between gap-2">
             <div id="snap-time-lbl" class="text-xs font-medium text-slate-500 dark:text-slate-400"></div>
             <button type="button" onclick="toggleSnapshotPreview(false)"
@@ -241,13 +286,6 @@
             </button>
           </div>
           <img id="snap-img" src="" alt="Screen snapshot" class="max-h-96 mx-auto rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer" onclick="window.open(this.src, '_blank')" />
-        </div>
-        <div id="snap-collapsed-bar" class="hidden flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>{% if lang == 'vi' %}Ảnh chụp màn hình đang được thu gọn.{% else %}Screen snapshot is hidden.{% endif %}</span>
-          <button type="button" onclick="toggleSnapshotPreview(true)"
-                  class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium transition">
-            {% if lang == 'vi' %}Hiện ảnh{% else %}Show{% endif %}
-          </button>
         </div>
       </div>
     </div>
@@ -461,12 +499,20 @@
           </div>
           <div class="flex flex-wrap gap-2">
             <button type="button" onclick="applySchedulePreset('default')"
-                    class="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    class="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition">
               {{ t.pol_preset_default }}
             </button>
+            <button type="button" onclick="applySchedulePreset('after_school')"
+                    class="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition">
+              {% if lang == 'vi' %}Ngoài giờ học (17:00–21:30){% else %}After School (17:00–21:30){% endif %}
+            </button>
             <button type="button" onclick="applySchedulePreset('all')"
-                    class="px-3 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    class="px-3 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/40 hover:bg-emerald-100 dark:hover:bg-emerald-900 text-xs font-medium text-emerald-800 dark:text-emerald-300 transition">
               {{ t.pol_preset_all }}
+            </button>
+            <button type="button" onclick="applySchedulePreset('none')"
+                    class="px-3 py-1 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/30 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-xs font-medium text-rose-700 dark:text-rose-300 transition">
+              {% if lang == 'vi' %}Xóa hết{% else %}Clear all{% endif %}
             </button>
           </div>
         </div>
@@ -892,8 +938,15 @@ function toggleSlot(d, s) {
 }
 
 function applySchedulePreset(kind) {
-  SCHEDULE_MATRIX = Array.from({ length: 7 }, () =>
-    Array.from({ length: 48 }, (_, s) => (kind === "all" || (s >= 14 && s < 42) ? 1 : 0))
+  SCHEDULE_MATRIX = Array.from({ length: 7 }, (_, d) =>
+    Array.from({ length: 48 }, (_, s) => {
+      if (kind === "all") return 1;
+      if (kind === "none") return 0;
+      if (kind === "after_school") {
+        return d >= 5 ? (s >= 14 && s < 43 ? 1 : 0) : (s >= 34 && s < 43 ? 1 : 0);
+      }
+      return s >= 14 && s < 42 ? 1 : 0;
+    })
   );
   renderScheduleGrid();
 }
@@ -1101,6 +1154,11 @@ async function generatePairingCode(childId) {
   }
 }
 
+async function quickToggleDeviceLock(deviceId, commandType) {
+  await sendUrgentCommand(deviceId, commandType);
+  setTimeout(() => window.location.reload(), 650);
+}
+
 async function sendUrgentCommand(deviceId, commandType) {
   try {
     await apiFetch("/commands", {
@@ -1203,31 +1261,31 @@ async function deleteRewardTask(taskId) {
 let lastSnapshotId = 0;
 
 function toggleSnapshotPreview(show) {
-  const wrap = document.getElementById("snap-img-wrap");
-  const collapsed = document.getElementById("snap-collapsed-bar");
-  if (!wrap || !collapsed) return;
-  wrap.classList.toggle("hidden", !show);
-  collapsed.classList.toggle("hidden", show);
+  const previewBox = document.getElementById("snap-preview-box");
+  const showBtn = document.getElementById("snap-show-btn");
+  if (!previewBox) return;
+  previewBox.classList.toggle("hidden", !show);
+  if (showBtn && lastSnapshotId !== null) {
+    showBtn.classList.toggle("hidden", show);
+  }
 }
 
 function renderSnapshotData(snap, autoExpand = true) {
-  const emptyMsg = document.getElementById("snap-empty-msg");
-  const wrap = document.getElementById("snap-img-wrap");
+  const previewBox = document.getElementById("snap-preview-box");
+  const showBtn = document.getElementById("snap-show-btn");
   const img = document.getElementById("snap-img");
   const timeLbl = document.getElementById("snap-time-lbl");
-  const collapsed = document.getElementById("snap-collapsed-bar");
-  if (!snap || !img || !wrap) return;
+  if (!snap || !img || !previewBox) return;
   lastSnapshotId = snap.id;
   img.src = snap.image_b64;
   const tStr = new Date(snap.created_at).toLocaleString();
   timeLbl.textContent = `${tr("snap_captured_at")}: ${tStr}`;
-  if (emptyMsg) emptyMsg.classList.add("hidden");
   if (autoExpand) {
-    if (collapsed) collapsed.classList.add("hidden");
-    wrap.classList.remove("hidden");
+    previewBox.classList.remove("hidden");
+    if (showBtn) showBtn.classList.add("hidden");
   } else {
-    wrap.classList.add("hidden");
-    if (collapsed) collapsed.classList.remove("hidden");
+    previewBox.classList.add("hidden");
+    if (showBtn) showBtn.classList.remove("hidden");
   }
 }
 
