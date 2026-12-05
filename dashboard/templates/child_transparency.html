@@ -61,25 +61,18 @@
       <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100 mb-1">{{ t.child_apps_title }}</h2>
       <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">{{ t.child_apps_desc }}</p>
       {% if today.apps_used %}
-      {% set max_c_app = (today.apps_used | map(attribute='minutes') | max) or 1 %}
       <ul class="divide-y divide-slate-100 dark:divide-slate-800">
         {% for app in today.apps_used %}
-        {% set c_app_pct = ((app.minutes / max_c_app) * 100) | round(1) %}
-        <li class="py-2.5 text-sm">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-medium text-slate-800 dark:text-slate-200 truncate">
-              {{ app.display_name or app.name }}
-              {% if app.display_name and app.display_name.lower() != app.name.lower() %}
-              <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ app.name }})</span>
-              {% endif %}
-            </span>
-            <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-semibold text-xs shrink-0 tabular-nums">
-              {{ app.minutes }} {{ t.unit_min }}
-            </span>
-          </div>
-          <div class="w-full h-1 rounded-full bg-slate-100 dark:bg-slate-800 mt-1.5 overflow-hidden">
-            <div class="h-full rounded-full bg-indigo-500/75 dark:bg-indigo-400/75" style="width: {{ c_app_pct }}%"></div>
-          </div>
+        <li class="py-2.5 flex items-center justify-between gap-2 text-sm">
+          <span class="font-medium text-slate-800 dark:text-slate-200 truncate">
+            {{ app.display_name or app.name }}
+            {% if app.display_name and app.display_name.lower() != app.name.lower() %}
+            <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ app.name }})</span>
+            {% endif %}
+          </span>
+          <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-semibold text-xs shrink-0 tabular-nums">
+            {{ app.minutes }} {{ t.unit_min }}
+          </span>
         </li>
         {% endfor %}
       </ul>
@@ -93,20 +86,13 @@
       <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100 mb-1">{{ t.child_sites_title }}</h2>
       <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">{{ t.child_sites_desc }}</p>
       {% if today.websites_visited %}
-      {% set max_c_site = (today.websites_visited | map(attribute='visits') | max) or 1 %}
       <ul class="divide-y divide-slate-100 dark:divide-slate-800">
         {% for site in today.websites_visited %}
-        {% set c_site_pct = ((site.visits / max_c_site) * 100) | round(1) %}
-        <li class="py-2.5 text-sm">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-medium text-slate-800 dark:text-slate-200 truncate">{{ site.domain }}</span>
-            <span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-xs shrink-0 tabular-nums">
-              {{ site.visits }} {{ t.child_visits }}
-            </span>
-          </div>
-          <div class="w-full h-1 rounded-full bg-slate-100 dark:bg-slate-800 mt-1.5 overflow-hidden">
-            <div class="h-full rounded-full bg-indigo-400/75 dark:bg-indigo-400/65" style="width: {{ c_site_pct }}%"></div>
-          </div>
+        <li class="py-2.5 flex items-center justify-between gap-2 text-sm">
+          <span class="font-medium text-slate-800 dark:text-slate-200 truncate">{{ site.domain }}</span>
+          <span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-xs shrink-0 tabular-nums">
+            {{ site.visits }} {{ t.child_visits }}
+          </span>
         </li>
         {% endfor %}
       </ul>

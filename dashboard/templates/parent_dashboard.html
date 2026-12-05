@@ -304,22 +304,15 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-              {% set max_app_min = (summary.top_apps | map(attribute='minutes') | max) or 1 %}
               {% for item in summary.top_apps %}
-              {% set app_pct = ((item.minutes / max_app_min) * 100) | round(1) %}
               <tr>
-                <td class="px-3 py-2.5 font-medium text-slate-800 dark:text-slate-200">
-                  <div>
-                    {{ item.display_name or item.name }}
-                    {% if item.display_name and item.display_name.lower() != item.name.lower() %}
-                    <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ item.name }})</span>
-                    {% endif %}
-                  </div>
-                  <div class="w-full h-1 rounded-full bg-slate-100 dark:bg-slate-800 mt-1.5 overflow-hidden">
-                    <div class="h-full rounded-full bg-indigo-500/75 dark:bg-indigo-400/75" style="width: {{ app_pct }}%"></div>
-                  </div>
+                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
+                  {{ item.display_name or item.name }}
+                  {% if item.display_name and item.display_name.lower() != item.name.lower() %}
+                  <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ item.name }})</span>
+                  {% endif %}
                 </td>
-                <td class="px-3 py-2.5 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums align-top">{{ item.minutes }} {{ t.unit_min }}</td>
+                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">{{ item.minutes }} {{ t.unit_min }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -342,17 +335,10 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-              {% set max_dom_q = (summary.top_domains | map(attribute='queries') | max) or 1 %}
               {% for item in summary.top_domains %}
-              {% set dom_pct = ((item.queries / max_dom_q) * 100) | round(1) %}
               <tr>
-                <td class="px-3 py-2.5 font-medium text-slate-800 dark:text-slate-200">
-                  <div>{{ item.domain }}</div>
-                  <div class="w-full h-1 rounded-full bg-slate-100 dark:bg-slate-800 mt-1.5 overflow-hidden">
-                    <div class="h-full rounded-full bg-indigo-400/75 dark:bg-indigo-400/65" style="width: {{ dom_pct }}%"></div>
-                  </div>
-                </td>
-                <td class="px-3 py-2.5 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums align-top">{{ item.queries }}</td>
+                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">{{ item.domain }}</td>
+                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">{{ item.queries }}</td>
               </tr>
               {% endfor %}
             </tbody>
