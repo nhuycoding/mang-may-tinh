@@ -304,15 +304,22 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+              {% set max_app_min = (summary.top_apps | map(attribute='minutes') | max) or 1 %}
               {% for item in summary.top_apps %}
+              {% set app_pct = ((item.minutes / max_app_min) * 100) | round(1) %}
               <tr>
-                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
-                  {{ item.display_name or item.name }}
-                  {% if item.display_name and item.display_name.lower() != item.name.lower() %}
-                  <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ item.name }})</span>
-                  {% endif %}
+                <td class="px-3 py-2.5 font-medium text-slate-800 dark:text-slate-200">
+                  <div>
+                    {{ item.display_name or item.name }}
+                    {% if item.display_name and item.display_name.lower() != item.name.lower() %}
+                    <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ item.name }})</span>
+                    {% endif %}
+                  </div>
+                  <div class="w-full h-1 rounded-full bg-slate-100 dark:bg-slate-800 mt-1.5 overflow-hidden">
+                    <div class="h-full rounded-full bg-indigo-500/75 dark:bg-indigo-400/75" style="width: {{ app_pct }}%"></div>
+                  </div>
                 </td>
-                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300">{{ item.minutes }} {{ t.unit_min }}</td>
+                <td class="px-3 py-2.5 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums align-top">{{ item.minutes }} {{ t.unit_min }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -335,10 +342,17 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+              {% set max_dom_q = (summary.top_domains | map(attribute='queries') | max) or 1 %}
               {% for item in summary.top_domains %}
+              {% set dom_pct = ((item.queries / max_dom_q) * 100) | round(1) %}
               <tr>
-                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">{{ item.domain }}</td>
-                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300">{{ item.queries }}</td>
+                <td class="px-3 py-2.5 font-medium text-slate-800 dark:text-slate-200">
+                  <div>{{ item.domain }}</div>
+                  <div class="w-full h-1 rounded-full bg-slate-100 dark:bg-slate-800 mt-1.5 overflow-hidden">
+                    <div class="h-full rounded-full bg-indigo-400/75 dark:bg-indigo-400/65" style="width: {{ dom_pct }}%"></div>
+                  </div>
+                </td>
+                <td class="px-3 py-2.5 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums align-top">{{ item.queries }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -746,12 +760,24 @@
     </div>
 
     <button type="button" onclick="toggleFamilyChat()"
-            class="relative flex items-center gap-2 px-4 py-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/30 transition transform hover:scale-105">
+            class="relative flex items-center gap-2 px-4 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg border border-indigo-700/20 transition transform hover:scale-105">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
       </svg>
-      <span class="text-sm font-semibold">{{ t.chat_title }}</span>
-      <span id="chat-unread-badge" class="hidden absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center">!</span>
+      <span class="text-sm font-medium">{{ t.chat_title }}</span>
+      <span id="chat-unread-badge" class="hidden absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center shadow-sm">0</span>
+    </button>
+  </div>
+
+  <!-- Floating Unsaved Policy Changes Bar -->
+  <div id="policy-unsaved-bar" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-full bg-[#FAF8F5] dark:bg-slate-800 border border-indigo-200 dark:border-slate-600 shadow-lg text-sm">
+    <span class="flex items-center gap-2 text-slate-800 dark:text-slate-100 font-medium">
+      <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+      {% if lang == 'vi' %}Có thay đổi chính sách chưa lưu{% else %}Unsaved policy changes{% endif %}
+    </span>
+    <button type="button" onclick="document.getElementById('policy-form')?.requestSubmit()"
+            class="px-3.5 py-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">
+      {{ t.pol_save }}
     </button>
   </div>
   {% endif %}
@@ -906,10 +932,14 @@ const DAY_NAMES = (window.KIDGATE_I18N && Array.isArray(window.KIDGATE_I18N.days
   ? window.KIDGATE_I18N.days
   : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+let isDraggingSchedule = false;
+let dragTargetState = 1;
+document.addEventListener("mouseup", () => { isDraggingSchedule = false; });
+
 function renderScheduleGrid() {
   const container = document.getElementById("schedule-grid");
   if (!container || SCHEDULE_MATRIX.length !== 7) return;
-  let html = '<div class="grid grid-cols-[44px_repeat(48,minmax(12px,1fr))] gap-[2px] items-center text-[10px]">';
+  let html = '<div class="grid grid-cols-[44px_repeat(48,minmax(12px,1fr))] gap-[2px] items-center text-[10px]" onmouseleave="isDraggingSchedule=false">';
   html += '<div></div>';
   for (let h = 0; h < 24; h++) {
     html += `<div class="col-span-2 text-center text-slate-400 dark:text-slate-500">${String(h).padStart(2, "0")}</div>`;
@@ -923,18 +953,44 @@ function renderScheduleGrid() {
         : "bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600";
       const hh = String(Math.floor(s / 2)).padStart(2, "0");
       const mm = s % 2 === 0 ? "00" : "30";
-      html += `<button type="button" title="${DAY_NAMES[d]} ${hh}:${mm}"
-                onclick="toggleSlot(${d}, ${s})"
-                class="schedule-cell h-5 rounded-sm ${cls}"></button>`;
+      html += `<button type="button" id="sched-cell-${d}-${s}" title="${DAY_NAMES[d]} ${hh}:${mm}"
+                onmousedown="startScheduleDrag(${d}, ${s}, event)"
+                onmouseenter="continueScheduleDrag(${d}, ${s})"
+                class="schedule-cell h-5 rounded-sm ${cls} cursor-crosshair"></button>`;
     }
   }
   html += "</div>";
   container.innerHTML = html;
 }
 
+function setSlot(d, s, val) {
+  if (SCHEDULE_MATRIX[d][s] === val) return;
+  SCHEDULE_MATRIX[d][s] = val;
+  const cell = document.getElementById(`sched-cell-${d}-${s}`);
+  if (cell) {
+    cell.className = "schedule-cell h-5 rounded-sm cursor-crosshair " + (
+      val === 1
+        ? "bg-emerald-500 hover:bg-emerald-600"
+        : "bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600"
+    );
+  }
+  markPolicyDirty(true);
+}
+
+function startScheduleDrag(d, s, ev) {
+  if (ev) ev.preventDefault();
+  dragTargetState = SCHEDULE_MATRIX[d][s] === 1 ? 0 : 1;
+  isDraggingSchedule = true;
+  setSlot(d, s, dragTargetState);
+}
+
+function continueScheduleDrag(d, s) {
+  if (!isDraggingSchedule) return;
+  setSlot(d, s, dragTargetState);
+}
+
 function toggleSlot(d, s) {
-  SCHEDULE_MATRIX[d][s] = SCHEDULE_MATRIX[d][s] === 1 ? 0 : 1;
-  renderScheduleGrid();
+  setSlot(d, s, SCHEDULE_MATRIX[d][s] === 1 ? 0 : 1);
 }
 
 function applySchedulePreset(kind) {
@@ -949,6 +1005,7 @@ function applySchedulePreset(kind) {
     })
   );
   renderScheduleGrid();
+  markPolicyDirty(true);
 }
 
 // Render SHA-256 App Rules editor
@@ -1004,7 +1061,7 @@ function renderAppRules() {
       </select>
       <input value="${r.reason || ''}" onchange="APP_RULES[${idx}].reason=this.value" placeholder="${tr('pol_rule_reason_ph')}"
              class="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs" />
-      <button type="button" onclick="APP_RULES.splice(${idx}, 1); renderAppRules();"
+      <button type="button" onclick="APP_RULES.splice(${idx}, 1); renderAppRules(); markPolicyDirty(true);"
               class="md:col-span-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">${tr('pol_rule_remove')}</button>
     </div>
   `).join("");
@@ -1013,6 +1070,7 @@ function renderAppRules() {
 function addAppRuleRow() {
   APP_RULES.push({ name: "", sha256: "", action: "block", reason: "Blocked by family policy" });
   renderAppRules();
+  markPolicyDirty(true);
 }
 
 async function addGroupExeSha256(idx, inputEl) {
@@ -1071,7 +1129,7 @@ function renderAppGroups() {
                class="w-full min-w-0 bg-transparent text-xs focus:outline-none" />
         <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">${tr('unit_min_day')}</span>
       </div>
-      <button type="button" onclick="APP_GROUP_BUDGETS.splice(${idx}, 1); renderAppGroups();"
+      <button type="button" onclick="APP_GROUP_BUDGETS.splice(${idx}, 1); renderAppGroups(); markPolicyDirty(true);"
               class="md:col-span-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">${tr('pol_rule_remove')}</button>
     </div>
   `;
@@ -1081,15 +1139,25 @@ function renderAppGroups() {
 function addAppGroupRow() {
   APP_GROUP_BUDGETS.push({ name: "", apps: [], app_hashes: [], daily_limit_sec: 2700 });
   renderAppGroups();
+  markPolicyDirty(true);
 }
 
 renderScheduleGrid();
 renderAppRules();
 renderAppGroups();
 
+let policyDirty = false;
+function markPolicyDirty(dirty = true) {
+  policyDirty = Boolean(dirty);
+  const bar = document.getElementById("policy-unsaved-bar");
+  if (bar) bar.classList.toggle("hidden", !policyDirty);
+}
+
 // Policy Save Handler
 const policyForm = document.getElementById("policy-form");
 if (policyForm) {
+  policyForm.addEventListener("input", () => markPolicyDirty(true));
+  policyForm.addEventListener("change", () => markPolicyDirty(true));
   policyForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const blockedCategories = Array.from(document.querySelectorAll('input[name="blocked_categories"]:checked'))
@@ -1120,6 +1188,7 @@ if (policyForm) {
         method: "PUT",
         body: JSON.stringify(payload),
       });
+      markPolicyDirty(false);
       showToast(tr("toast_policy_saved", { version: res.policy_version }), "success");
       setTimeout(() => window.location.reload(), 900);
     } catch (err) {
@@ -1370,7 +1439,8 @@ function renderFamilyChat(messages) {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
-let lastSeenChatId = 0;
+const CHAT_READ_KEY = `kidgate_last_read_chat_${SELECTED_CHILD_ID}`;
+let lastSeenChatId = parseInt(localStorage.getItem(CHAT_READ_KEY) || "0", 10) || 0;
 
 function toggleFamilyChat(forceState) {
   const popup = document.getElementById("family-chat-popup");
@@ -1379,7 +1449,11 @@ function toggleFamilyChat(forceState) {
   const shouldOpen = typeof forceState === "boolean" ? forceState : popup.classList.contains("hidden");
   popup.classList.toggle("hidden", !shouldOpen);
   if (shouldOpen) {
-    if (badge) badge.classList.add("hidden");
+    if (badge) {
+      badge.textContent = "0";
+      badge.classList.add("hidden");
+    }
+    if (lastSeenChatId > 0) localStorage.setItem(CHAT_READ_KEY, String(lastSeenChatId));
     const box = document.getElementById("family-chat-box");
     if (box) box.scrollTop = box.scrollHeight;
     const inp = document.getElementById("family-chat-input");
@@ -1396,10 +1470,24 @@ async function loadFamilyChat() {
       const latest = msgs[msgs.length - 1];
       const popup = document.getElementById("family-chat-popup");
       const badge = document.getElementById("chat-unread-badge");
-      if (lastSeenChatId !== 0 && latest.id > lastSeenChatId && latest.sender_role === "child" && popup && popup.classList.contains("hidden")) {
-        if (badge) badge.classList.remove("hidden");
+      const isOpen = popup && !popup.classList.contains("hidden");
+      if (isOpen) {
+        lastSeenChatId = latest.id;
+        localStorage.setItem(CHAT_READ_KEY, String(latest.id));
+        if (badge) badge.classList.add("hidden");
+      } else {
+        const storedReadId = parseInt(localStorage.getItem(CHAT_READ_KEY) || "0", 10) || 0;
+        const unreadCount = msgs.filter(m => m.id > storedReadId && m.sender_role === "child").length;
+        if (badge) {
+          if (unreadCount > 0) {
+            badge.textContent = unreadCount > 9 ? "9+" : String(unreadCount);
+            badge.classList.remove("hidden");
+          } else {
+            badge.classList.add("hidden");
+          }
+        }
+        lastSeenChatId = latest.id;
       }
-      lastSeenChatId = latest.id;
     }
   } catch (_) {}
 }
