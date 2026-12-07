@@ -26,7 +26,9 @@ echo [KidGate] Dang mo PowerShell voi quyen Administrator de go bo...
 echo           (Hay nhap mat khau Phu huynh trong cua so PowerShell neu duoc hoi)
 echo.
 
-powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoExit -ExecutionPolicy Bypass -File \"%~dp0agent\scripts\uninstall_agent.ps1\" -PythonExe \"!PY_EXE!\" -ProjectRoot \"%~dp0\" !PURGE_FLAG!'"
+set "ROOT_DIR=%~dp0"
+if "!ROOT_DIR:~-1!"=="\" set "ROOT_DIR=!ROOT_DIR:~0,-1!"
+powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoExit -ExecutionPolicy Bypass -File ""!ROOT_DIR!\agent\scripts\uninstall_agent.ps1"" -PythonExe ""!PY_EXE!"" -ProjectRoot ""!ROOT_DIR!"" !PURGE_FLAG!'"
 
 echo.
 echo [OK] Hoan tat! Neu cua so PowerShell bao thanh cong, may da duoc go che do chay ngam.

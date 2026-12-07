@@ -25,6 +25,7 @@ icacls $DataDir /inheritance:r | Out-Null
 icacls $DataDir /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "Users:(OI)(CI)RX" | Out-Null
 
 Write-Host "[OGK] 3. Installing OGKAgent Windows Service (LocalSystem)..." -ForegroundColor Cyan
+Stop-Service -Name "OGKAgent" -Force -ErrorAction SilentlyContinue
 Push-Location $ProjectRoot
 try {
     & $PythonExe -m agent.src.service.windows_service --startup=auto install
@@ -37,7 +38,9 @@ sc.exe failure OGKAgent reset= 86400 actions= restart/5000/restart/10000/restart
 sc.exe failureflag OGKAgent 1 | Out-Null
 
 Write-Host "[OGK] 5. Registering OGK Tray UI for interactive user sessions (HKLM Run)..." -ForegroundColor Cyan
-$TrayCmd = "`"$PythonExe`" -m agent.src.tray.tray_app"
+$PythonW = Join-Path (Split-Path $PythonExe -Parent) "pythonw.exe"
+if (-not (Test-Path $PythonW)) { $PythonW = $PythonExe }
+$TrayCmd = "`"$PythonW`" -m agent.src.tray.tray_app"
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "KidGateTray" -Value $TrayCmd
 
 if ($ConfigureLocalDNS) {

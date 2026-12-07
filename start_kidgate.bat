@@ -235,13 +235,19 @@ if "!CHILD_RUN_MODE!"=="1" (
 ) else if "!CHILD_RUN_MODE!"=="3" (
     echo [Agent] Dang cai dat OGKAgent lam Windows Service chay ngam vinh vien...
     echo         ^(Se hien hop thoai UAC xin quyen Administrator neu can^)
-    echo         De go bo sau nay, chay: agent\scripts\uninstall_agent.ps1
+    echo         De go bo sau nay, chay: uninstall_kidgate_service.bat
     echo.
-    powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-ExecutionPolicy Bypass -File \"%~dp0agent\scripts\install_agent.ps1\" -PythonExe \"%~dp0.venv\Scripts\python.exe\" -ProjectRoot \"%~dp0\" -ConfigureLocalDNS'"
+    set "ROOT_DIR=%~dp0"
+    if "!ROOT_DIR:~-1!"=="\" set "ROOT_DIR=!ROOT_DIR:~0,-1!"
+    powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-ExecutionPolicy Bypass -File ""!ROOT_DIR!\agent\scripts\install_agent.ps1"" -PythonExe ""!ROOT_DIR!\.venv\Scripts\python.exe"" -ProjectRoot ""!ROOT_DIR!"" -ConfigureLocalDNS'"
     echo.
     echo [OK] Da cai dat Windows Service OGKAgent! Tu nay Restart may hay dong CMD van hoat dong ngam.
-    echo      Khoi dong Tray UI ngay bay gio...
-    start "KidGate Tray UI" /D "%~dp0" /MIN ".venv\Scripts\python.exe" -m agent.src.tray.tray_app
+    echo      Khoi dong Tray UI o khay he thong ^(khong cua so CMD^)...
+    if exist "!ROOT_DIR!\.venv\Scripts\pythonw.exe" (
+        start "" /D "!ROOT_DIR!" "!ROOT_DIR!\.venv\Scripts\pythonw.exe" -m agent.src.tray.tray_app
+    ) else (
+        start "KidGate Tray UI" /D "!ROOT_DIR!" /MIN ".venv\Scripts\python.exe" -m agent.src.tray.tray_app
+    )
 ) else (
     echo [Agent] Dang khoi dong May Tre em (Che do THUC TE trong CMD^) + Tray UI...
     echo         Nhan Ctrl+C hoac dong cua so de dung Agent va khoi phuc DNS.
