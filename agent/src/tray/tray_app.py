@@ -66,6 +66,7 @@ import pystray
 from PIL import Image, ImageDraw
 
 from agent.src.config import AgentConfig
+from agent.src.service.screentime import is_workstation_locked, lock_windows_workstation
 from agent.src.storage.db import AgentLocalDB
 from agent.src.storage.repository import AgentRepository
 from agent.src.tray.i18n import load_tray_language, save_tray_language, translate_notification, tray_t
@@ -634,6 +635,8 @@ class OGKTrayApp:
                 rem_sec = int(st.get("remaining_seconds", st.get("remaining_sec", 0)))
                 self._last_rem_min = round(rem_sec / 60, 1)
                 self._last_online = bool(st.get("online"))
+                if st.get("enforce_lock") and not is_workstation_locked():
+                    lock_windows_workstation()
                 unread = int(st.get("unread_chat_count", 0))
                 self._unread_chat_count = unread
                 has_unread = unread > 0

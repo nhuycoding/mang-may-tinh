@@ -265,6 +265,9 @@ if "!CHILD_RUN_MODE!"=="1" (
     ) else (
         start "KidGate Tray UI" /D "!ROOT_DIR!" /MIN ".venv\Scripts\python.exe" -m agent.src.tray.tray_app
     )
+    echo.
+    pause
+    exit /b 0
 ) else (
     echo [Agent] Dang khoi dong May Tre em (Che do THUC TE trong CMD^) + Tray UI...
     echo         Nhan Ctrl+C hoac dong cua so de dung Agent va khoi phuc DNS.

@@ -94,6 +94,7 @@ class AgentCore:
         self._notifications: deque[dict[str, str]] = deque(maxlen=50)
         self._notif_lock = threading.Lock()
         self._notified_lock_reason: str | None = None
+        self._enforce_lock: bool = False
         self._unread_chat_count: int = 0
         self._snapshot_requested: bool = False
         self._recent_domain_queries: dict[str, float] = {}
@@ -273,6 +274,7 @@ class AgentCore:
             "remaining_sec": remaining,
             "remaining_seconds": remaining,
             "is_locked": self.screentime.is_locked,
+            "enforce_lock": bool(self._enforce_lock and not self.dry_run),
             "is_idle": self.screentime.is_idle,
             "lock_reason": self.screentime.last_lock_reason,
             "unread_chat_count": self._unread_chat_count,
@@ -429,6 +431,7 @@ class AgentCore:
             self.screentime.is_locked = True
             self.repo.set_force_locked(True)
             self._notified_lock_reason = lock_reason
+            self._enforce_lock = True
             self.push_notification("Device Locked", "Parent remotely locked this computer.", "warning")
             if self._identity:
                 self.repo.enqueue_event(
@@ -445,6 +448,7 @@ class AgentCore:
             self.screentime.is_locked = False
             self.repo.set_force_locked(False)
             self._notified_lock_reason = None
+            self._enforce_lock = False
             with self._dry_run_overlay_lock:
                 self._dry_run_dismissed_condition = None
             self.push_notification("Device Unlocked", "Parent unlocked this computer.", "info")
@@ -452,6 +456,7 @@ class AgentCore:
             mins = int(payload.get("minutes", 15))
             self.screentime.add_bonus_minutes(mins)
             self._notified_lock_reason = None
+            self._enforce_lock = False
             self.push_notification("Extra Time Granted", f"Parent added +{mins} minutes today!", "info")
         elif cmd_type == "wipe_local_data":
             self.db.wipe_all_local_data()
@@ -660,6 +665,7 @@ class AgentCore:
                         policy_id=policy_id,
                     )
                 if tick_res.should_lock:
+                    self._enforce_lock = True
                     if self._notified_lock_reason != tick_res.lock_reason:
                         self._notified_lock_reason = tick_res.lock_reason
                         self.push_notification("Workstation Locking", tick_res.lock_reason, "warning")
@@ -674,6 +680,7 @@ class AgentCore:
                     self._trigger_workstation_lock(tick_res.lock_reason)
                 else:
                     self._notified_lock_reason = None
+                    self._enforce_lock = False
                     if self.dry_run:
                         with self._dry_run_overlay_lock:
                             self._dry_run_dismissed_condition = None
@@ -715,6 +722,7 @@ class AgentCore:
         usage = self.repo.get_daily_usage(self.screentime.usage_date)
         group_usage = self.repo.get_app_group_usage(self.screentime.usage_date)
         persisted_force_locked = self.repo.get_force_locked()
+        self._enforce_lock = persisted_force_locked
         self.screentime.load_persisted_state(
             used_sec=usage["used_sec"],
             bonus_sec=usage["bonus_sec"],
