@@ -27,7 +27,7 @@ if (-not $py) {
     [Console]::Error.WriteLine("[Setup 1/4] Chua tim thay Python 3.11+ ban Windows chuan. Dang tu dong cai Python 3.12...")
     if (Get-Command winget -EA 0) {
         [Console]::Error.WriteLine("            -> Dang cai dat qua winget...")
-        & winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements 1>&2
+        & winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements | ForEach-Object { [Console]::Error.WriteLine($_) }
         $py = Find-ValidPython
     }
 }
