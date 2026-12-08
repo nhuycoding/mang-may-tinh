@@ -59,11 +59,34 @@ if ($ConfigureLocalDNS) {
 }
 
 Write-Host "[OGK] Starting OGKAgent service..." -ForegroundColor Green
-Start-Service -Name "OGKAgent"
-Start-Sleep -Seconds 2
-$svc = Get-Service -Name "OGKAgent"
-Write-Host "[OGK] Service status: $($svc.Status)" -ForegroundColor Green
-if ($svc.Status -ne "Running") {
-    throw "OGKAgent service failed to stay running (status: $($svc.Status))."
+$serviceRunning = $false
+try {
+    Start-Service -Name "OGKAgent" -ErrorAction Stop
+    Start-Sleep -Seconds 2
+    $svc = Get-Service -Name "OGKAgent" -ErrorAction SilentlyContinue
+    if ($svc -and $svc.Status -eq "Running") {
+        $serviceRunning = $true
+        Write-Host "[OGK] Service OGKAgent status: Running" -ForegroundColor Green
+    }
+} catch {
+    Write-Host "[OGK] pywin32 Service could not start inside .venv, switching to SYSTEM Scheduled Task..." -ForegroundColor Yellow
+}
+
+if (-not $serviceRunning) {
+    Stop-Service -Name "OGKAgent" -Force -ErrorAction SilentlyContinue
+    & $PythonExe -m agent.src.service.windows_service remove 2>$null | Out-Null
+    $Action = New-ScheduledTaskAction -Execute $PythonW -Argument "-m agent.src.service.windows_service --console" -WorkingDirectory $ProjectRoot
+    $Trigger = New-ScheduledTaskTrigger -AtStartup
+    $Principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+    $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1)
+    Register-ScheduledTask -TaskName "KidGateAgent" -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null
+    Start-ScheduledTask -TaskName "KidGateAgent"
+    Start-Sleep -Seconds 2
+    $taskState = (Get-ScheduledTask -TaskName "KidGateAgent").State
+    if ($taskState -eq "Running") {
+        Write-Host "[OGK] KidGateAgent (SYSTEM Task) is RUNNING!" -ForegroundColor Green
+    } else {
+        throw "Failed to start KidGateAgent background task (state: $taskState)."
+    }
 }
 Write-Host "[OGK] Installation complete!" -ForegroundColor Green

@@ -38,8 +38,10 @@ Get-NetAdapter | Where-Object { $_.Status -eq "Up" } | ForEach-Object {
     Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses
 }
 
-Write-Host "[OGK] 2. Stopping and removing OGKAgent Windows Service & running Agent/Tray processes..." -ForegroundColor Cyan
+Write-Host "[OGK] 2. Stopping and removing OGKAgent Windows Service / Task & running Agent/Tray processes..." -ForegroundColor Cyan
 Stop-Service -Name "OGKAgent" -Force -ErrorAction SilentlyContinue
+schtasks.exe /End /TN "KidGateAgent" 2>$null | Out-Null
+schtasks.exe /Delete /TN "KidGateAgent" /F 2>$null | Out-Null
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
     Where-Object {
         $_.CommandLine -and (

@@ -245,10 +245,14 @@ if "!CHILD_RUN_MODE!"=="1" (
     ) else (
         powershell -NoProfile -ExecutionPolicy Bypass -File "!ROOT_DIR!\agent\scripts\install_agent.ps1" -PythonExe "!ROOT_DIR!\.venv\Scripts\python.exe" -ProjectRoot "!ROOT_DIR!" -ConfigureLocalDNS
     )
+    set "BG_OK=0"
     sc.exe query OGKAgent | findstr /C:"RUNNING" >nul 2>&1
-    if errorlevel 1 (
+    if not errorlevel 1 set "BG_OK=1"
+    schtasks.exe /Query /TN "KidGateAgent" 2>nul | findstr /I /C:"Running" >nul 2>&1
+    if not errorlevel 1 set "BG_OK=1"
+    if "!BG_OK!"=="0" (
         echo.
-        echo [LOI] Cai dat Windows Service OGKAgent that bai hoac Service chua RUNNING!
+        echo [LOI] Cai dat che do chay ngam that bai!
         echo       Hay thu click chuot phai start_kidgate.bat -^> Run as administrator roi chon lai [3].
         pause
         exit /b 1
