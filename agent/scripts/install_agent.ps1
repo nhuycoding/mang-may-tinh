@@ -26,9 +26,17 @@ icacls $DataDir /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "Users:(O
 
 Write-Host "[OGK] 3. Installing OGKAgent Windows Service (LocalSystem)..." -ForegroundColor Cyan
 Stop-Service -Name "OGKAgent" -Force -ErrorAction SilentlyContinue
+$VenvRoot = Split-Path (Split-Path $PythonExe -Parent) -Parent
+$PyWin32Sys = Join-Path $VenvRoot "Lib\site-packages\pywin32_system32"
+$Win32Dir = Join-Path $VenvRoot "Lib\site-packages\win32"
+if ((Test-Path $PyWin32Sys) -and (Test-Path $Win32Dir)) {
+    Copy-Item (Join-Path $PyWin32Sys "*.dll") $Win32Dir -Force -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $PyWin32Sys "*.dll") (Split-Path $PythonExe -Parent) -Force -ErrorAction SilentlyContinue
+}
 Push-Location $ProjectRoot
 try {
     & $PythonExe -m agent.src.service.windows_service --startup=auto install
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install OGKAgent Windows Service." }
 } finally {
     Pop-Location
 }
@@ -51,5 +59,11 @@ if ($ConfigureLocalDNS) {
 }
 
 Write-Host "[OGK] Starting OGKAgent service..." -ForegroundColor Green
-Start-Service -Name "OGKAgent" -ErrorAction SilentlyContinue
-Write-Host "[OGK] Installation complete! Enroll first if not enrolled: python -m agent.scripts.enroll ..." -ForegroundColor Green
+Start-Service -Name "OGKAgent"
+Start-Sleep -Seconds 2
+$svc = Get-Service -Name "OGKAgent"
+Write-Host "[OGK] Service status: $($svc.Status)" -ForegroundColor Green
+if ($svc.Status -ne "Running") {
+    throw "OGKAgent service failed to stay running (status: $($svc.Status))."
+}
+Write-Host "[OGK] Installation complete!" -ForegroundColor Green

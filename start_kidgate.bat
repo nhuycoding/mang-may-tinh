@@ -220,9 +220,9 @@ if "!DO_CHILD_ENROLL!"=="1" (
 
 echo.
 echo Chon che do chay tren May Tre em:
-echo   [1] Test an toan (Dry-Run: gia lap man hinh khoa, khong khoa Windows that^)
-echo   [2] Chay tam trong CMD (Khoa Windows that, nhung tat CMD / Restart se dung^)
-echo   [3] Cai chay ngam vinh vien (Windows Service: tat CMD / Restart van giu kiem soat & lock^)
+echo   [1] Test an toan ^(Dry-Run: gia lap man hinh khoa, khong khoa Windows that^)
+echo   [2] Chay tam trong CMD ^(Khoa Windows that, nhung tat CMD / Restart se dung^)
+echo   [3] Cai chay ngam vinh vien ^(Windows Service: tat CMD / Restart van giu kiem soat ^& lock^)
 set /p "CHILD_RUN_MODE=Nhap lua chon (1/2/3, mac dinh 2): "
 if "!CHILD_RUN_MODE!"=="" set "CHILD_RUN_MODE=2"
 
@@ -234,14 +234,27 @@ if "!CHILD_RUN_MODE!"=="1" (
     ".venv\Scripts\python.exe" -m agent.main --console --dry-run
 ) else if "!CHILD_RUN_MODE!"=="3" (
     echo [Agent] Dang cai dat OGKAgent lam Windows Service chay ngam vinh vien...
-    echo         ^(Se hien hop thoai UAC xin quyen Administrator neu can^)
+    echo         ^(Se hien hop thoai UAC xin quyen Administrator neu chua chay Admin^)
     echo         De go bo sau nay, chay: uninstall_kidgate_service.bat
     echo.
     set "ROOT_DIR=%~dp0"
     if "!ROOT_DIR:~-1!"=="\" set "ROOT_DIR=!ROOT_DIR:~0,-1!"
-    powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-ExecutionPolicy Bypass -File ""!ROOT_DIR!\agent\scripts\install_agent.ps1"" -PythonExe ""!ROOT_DIR!\.venv\Scripts\python.exe"" -ProjectRoot ""!ROOT_DIR!"" -ConfigureLocalDNS'"
+    net session >nul 2>&1
+    if errorlevel 1 (
+        powershell -NoProfile -Command "Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','!ROOT_DIR!\agent\scripts\install_agent.ps1','-PythonExe','!ROOT_DIR!\.venv\Scripts\python.exe','-ProjectRoot','!ROOT_DIR!','-ConfigureLocalDNS')"
+    ) else (
+        powershell -NoProfile -ExecutionPolicy Bypass -File "!ROOT_DIR!\agent\scripts\install_agent.ps1" -PythonExe "!ROOT_DIR!\.venv\Scripts\python.exe" -ProjectRoot "!ROOT_DIR!" -ConfigureLocalDNS
+    )
+    sc.exe query OGKAgent | findstr /C:"RUNNING" >nul 2>&1
+    if errorlevel 1 (
+        echo.
+        echo [LOI] Cai dat Windows Service OGKAgent that bai hoac Service chua RUNNING!
+        echo       Hay thu click chuot phai start_kidgate.bat -^> Run as administrator roi chon lai [3].
+        pause
+        exit /b 1
+    )
     echo.
-    echo [OK] Da cai dat Windows Service OGKAgent! Tu nay Restart may hay dong CMD van hoat dong ngam.
+    echo [OK] Windows Service OGKAgent dang RUNNING ngam! Tu nay tat CMD hay Restart van hoat dong.
     echo      Khoi dong Tray UI o khay he thong ^(khong cua so CMD^)...
     if exist "!ROOT_DIR!\.venv\Scripts\pythonw.exe" (
         start "" /D "!ROOT_DIR!" "!ROOT_DIR!\.venv\Scripts\pythonw.exe" -m agent.src.tray.tray_app
