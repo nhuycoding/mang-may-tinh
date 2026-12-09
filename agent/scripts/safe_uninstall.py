@@ -40,6 +40,7 @@ def main() -> None:
 
     print("=== KidGate Safe Uninstall (Parent Authorization Required) ===")
     email = input("Parent Email: ").strip()
+    print("(Luu y: Mat khau se duoc an hoan toan khi go de bao mat - cu go xong roi nhan Enter)")
     password = getpass.getpass("Parent Password: ")
 
     payload = {
