@@ -628,6 +628,8 @@ class OGKTrayApp:
         hb_counter = 0
         while not self._stop_event.is_set():
             try:
+                prev_unread = self._unread_chat_count
+                prev_pending = self._pending_tasks_count
                 if hb_counter % 10 == 0:
                     self._ipc_post("/ipc/tray-heartbeat", {"idle_sec": get_windows_idle_seconds()})
                     try:
@@ -652,6 +654,13 @@ class OGKTrayApp:
                 if has_unread != self._icon_has_unread and self._icon is not None:
                     self._icon_has_unread = has_unread
                     self._icon.icon = _create_tray_icon_image(has_unread=has_unread)
+                if self._icon is not None and (
+                    self._unread_chat_count != prev_unread or self._pending_tasks_count != prev_pending
+                ):
+                    try:
+                        self._icon.update_menu()
+                    except Exception:
+                        pass
                 state = self._t("online") if self._last_online else self._t("offline")
                 hms = self._format_hms(rem_sec)
                 self._remaining_text = f"KidGate ({state}) — {hms}"
