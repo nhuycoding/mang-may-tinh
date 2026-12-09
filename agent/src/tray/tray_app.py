@@ -630,6 +630,7 @@ class OGKTrayApp:
             try:
                 prev_unread = self._unread_chat_count
                 prev_pending = self._pending_tasks_count
+                prev_remaining = self._remaining_text
                 if hb_counter % 10 == 0:
                     self._ipc_post("/ipc/tray-heartbeat", {"idle_sec": get_windows_idle_seconds()})
                     try:
@@ -655,7 +656,9 @@ class OGKTrayApp:
                     self._icon_has_unread = has_unread
                     self._icon.icon = _create_tray_icon_image(has_unread=has_unread)
                 if self._icon is not None and (
-                    self._unread_chat_count != prev_unread or self._pending_tasks_count != prev_pending
+                    self._unread_chat_count != prev_unread
+                    or self._pending_tasks_count != prev_pending
+                    or self._remaining_text != prev_remaining
                 ):
                     try:
                         self._icon.update_menu()
