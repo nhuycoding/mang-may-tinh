@@ -58,6 +58,7 @@ try {
 } finally {
     Pop-Location
 }
+sc.exe delete OGKAgent 2>$null | Out-Null
 
 Write-Host "[OGK] 3. Removing Tray UI auto-start entry..." -ForegroundColor Cyan
 Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "KidGateTray" -ErrorAction SilentlyContinue

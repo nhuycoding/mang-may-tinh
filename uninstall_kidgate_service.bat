@@ -22,15 +22,29 @@ set /p "PURGE=Ban co muon xoa luon du lieu ghep doi cu (C:\ProgramData\OGK-Agent
 if /i "!PURGE!"=="y" set "PURGE_FLAG=-PurgeData"
 
 echo.
-echo [KidGate] Dang mo PowerShell voi quyen Administrator de go bo...
-echo           (Hay nhap mat khau Phu huynh trong cua so PowerShell neu duoc hoi)
+echo [KidGate] Dang kiem tra quyen Administrator...
+net session >nul 2>&1
+if errorlevel 1 (
+    echo [KidGate] Dang yeu cau quyen Administrator...
+    powershell -NoProfile -Command "Start-Process cmd -Verb RunAs -ArgumentList '/c \"\"%~f0\"\"'"
+    exit /b 0
+)
+
+echo [KidGate] Dang chay trinh go bo...
+echo           (Hay nhap mat khau Phu huynh neu duoc hoi)
 echo.
 
 set "ROOT_DIR=%~dp0"
 if "!ROOT_DIR:~-1!"=="\" set "ROOT_DIR=!ROOT_DIR:~0,-1!"
-powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoExit -ExecutionPolicy Bypass -File ""!ROOT_DIR!\agent\scripts\uninstall_agent.ps1"" -PythonExe ""!PY_EXE!"" -ProjectRoot ""!ROOT_DIR!"" !PURGE_FLAG!'"
+powershell -NoProfile -ExecutionPolicy Bypass -File "!ROOT_DIR!\agent\scripts\uninstall_agent.ps1" -PythonExe "!PY_EXE!" -ProjectRoot "!ROOT_DIR!" !PURGE_FLAG!
+if errorlevel 1 (
+    echo.
+    echo [LOI] Go bo that bai hoac da bi huy.
+    pause
+    exit /b 1
+)
 
 echo.
-echo [OK] Hoan tat! Neu cua so PowerShell bao thanh cong, may da duoc go che do chay ngam.
+echo [OK] Hoan tat! May da duoc go che do chay ngam.
 pause
 exit /b 0
