@@ -108,6 +108,7 @@ class OGKTrayApp:
         self._last_online: bool = False
         self._last_rem_min: float = 0.0
         self._unread_chat_count: int = 0
+        self._pending_tasks_count: int = 0
         self._icon_has_unread: bool = False
         self._remaining_text: str = tray_t(self.lang, "connecting")
         self._icon: pystray.Icon | None = None
@@ -197,7 +198,7 @@ class OGKTrayApp:
     def _open_chat_window(self, _icon=None, _item=None) -> None:
         """Open two-way Family Chat window so the child can message parents from Tray UI."""
         self._unread_chat_count = 0
-        if self._icon_has_unread and self._icon is not None:
+        if self._icon_has_unread and self._pending_tasks_count == 0 and self._icon is not None:
             self._icon_has_unread = False
             self._icon.icon = _create_tray_icon_image(has_unread=False)
 
@@ -629,6 +630,14 @@ class OGKTrayApp:
             try:
                 if hb_counter % 10 == 0:
                     self._ipc_post("/ipc/tray-heartbeat", {"idle_sec": get_windows_idle_seconds()})
+                    try:
+                        tasks_data = self._ipc_get("/ipc/tasks")
+                        tasks_list = tasks_data.get("tasks", [])
+                        self._pending_tasks_count = sum(
+                            1 for t in tasks_list if str(t.get("status", "")).upper() == "PENDING"
+                        )
+                    except Exception:
+                        pass
                 hb_counter += 1
 
                 st = self._ipc_get("/ipc/status")
@@ -639,7 +648,7 @@ class OGKTrayApp:
                     lock_windows_workstation()
                 unread = int(st.get("unread_chat_count", 0))
                 self._unread_chat_count = unread
-                has_unread = unread > 0
+                has_unread = unread > 0 or self._pending_tasks_count > 0
                 if has_unread != self._icon_has_unread and self._icon is not None:
                     self._icon_has_unread = has_unread
                     self._icon.icon = _create_tray_icon_image(has_unread=has_unread)
@@ -678,7 +687,14 @@ class OGKTrayApp:
                 pystray.MenuItem(lambda _item: self._remaining_text, None, enabled=False),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda _item: self._t("menu_today"), self._open_transparency_window),
-                pystray.MenuItem(lambda _item: self._t("menu_tasks"), self._open_tasks_window),
+                pystray.MenuItem(
+                    lambda _item: (
+                        f"{self._t('menu_tasks')} ({self._pending_tasks_count})"
+                        if self._pending_tasks_count > 0
+                        else self._t("menu_tasks")
+                    ),
+                    self._open_tasks_window,
+                ),
                 pystray.MenuItem(
                     lambda _item: (
                         f"{self._t('menu_chat')} ({self._unread_chat_count})"
