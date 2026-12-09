@@ -66,7 +66,7 @@ import pystray
 from PIL import Image, ImageDraw
 
 from agent.src.config import AgentConfig
-from agent.src.service.screentime import is_workstation_locked, lock_windows_workstation
+from agent.src.service.screentime import get_windows_idle_seconds, is_workstation_locked, lock_windows_workstation
 from agent.src.storage.db import AgentLocalDB
 from agent.src.storage.repository import AgentRepository
 from agent.src.tray.i18n import load_tray_language, save_tray_language, translate_notification, tray_t
@@ -628,7 +628,7 @@ class OGKTrayApp:
         while not self._stop_event.is_set():
             try:
                 if hb_counter % 10 == 0:
-                    self._ipc_post("/ipc/tray-heartbeat")
+                    self._ipc_post("/ipc/tray-heartbeat", {"idle_sec": get_windows_idle_seconds()})
                 hb_counter += 1
 
                 st = self._ipc_get("/ipc/status")

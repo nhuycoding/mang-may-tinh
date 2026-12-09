@@ -39,6 +39,7 @@ from agent.src.service.network_dns import (
 )
 from agent.src.service.screentime import (
     ScreenTimeEngine,
+    get_windows_idle_seconds,
     lock_windows_workstation,
     show_dry_run_lock_overlay,
 )
@@ -69,7 +70,10 @@ class AgentCore:
 
         self.db = AgentLocalDB(config.db_path)
         self.repo = AgentRepository(self.db)
-        self.screentime = ScreenTimeEngine(eye_break_interval_sec=config.eye_break_interval_sec)
+        self.screentime = ScreenTimeEngine(
+            eye_break_interval_sec=config.eye_break_interval_sec,
+            idle_sec_fn=self._get_effective_idle_seconds,
+        )
         self.app_controller = AppController()
         self.dns_proxy: LocalDNSProxyServer | None = None
         self.ipc_server: LocalIPCServer | None = None
@@ -101,6 +105,8 @@ class AgentCore:
         self._recent_blocked_domains: dict[str, float] = {}
         self._domain_dedup_lock = threading.Lock()
         self._last_tray_heartbeat_mono: float = time.monotonic()
+        self._session1_idle_sec: float | None = None
+        self._session1_idle_mono: float = 0.0
         self._tray_failed_reason: str | None = None
         self._self_terminated: bool = False
 
@@ -352,8 +358,16 @@ class AgentCore:
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
 
-    def _ipc_tray_heartbeat(self) -> None:
+    def _get_effective_idle_seconds(self) -> float:
+        if self._session1_idle_sec is not None and (time.monotonic() - self._session1_idle_mono) < 30.0:
+            return self._session1_idle_sec
+        return get_windows_idle_seconds()
+
+    def _ipc_tray_heartbeat(self, idle_sec: float | None = None) -> None:
         self._last_tray_heartbeat_mono = time.monotonic()
+        if idle_sec is not None:
+            self._session1_idle_sec = max(0.0, float(idle_sec))
+            self._session1_idle_mono = self._last_tray_heartbeat_mono
 
     def _ipc_tray_failed(self, reason: str) -> None:
         """MANDATORY Anti-Abuse Rule: Tray UI reported inability to display icon -> self-terminate."""

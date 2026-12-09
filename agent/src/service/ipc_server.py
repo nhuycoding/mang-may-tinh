@@ -93,7 +93,12 @@ class LocalIPCServer:
                 if not self._check_auth():
                     return
                 if self.path == "/ipc/tray-heartbeat":
-                    parent._on_tray_heartbeat()
+                    body = self._read_json()
+                    idle_val = body.get("idle_sec") if isinstance(body, dict) else None
+                    try:
+                        parent._on_tray_heartbeat(idle_sec=idle_val)
+                    except TypeError:
+                        parent._on_tray_heartbeat()
                     self._send_json(200, {"status": "ok"})
                 elif self.path == "/ipc/tray-failed":
                     body = self._read_json()
