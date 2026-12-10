@@ -188,7 +188,8 @@
         </div>
         <div id="extensions-container"
              hx-get="/dashboard/partials/extensions?child_id={{ selected_child.id }}"
-             hx-trigger="every 4s[document.visibilityState==='visible']">
+             hx-trigger="every 4s[document.visibilityState==='visible']"
+             class="max-h-[340px] overflow-y-auto pr-1">
           {% include "partials/extensions.html" %}
         </div>
       </div>
