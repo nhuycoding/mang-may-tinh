@@ -11,11 +11,23 @@ Provides:
 from __future__ import annotations
 
 import logging
+import os
+import sqlite3
+import sys
 import threading
 import tkinter as tk
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from tkinter import messagebox, scrolledtext, simpledialog
 from typing import Any
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+try:
+    os.chdir(str(_PROJECT_ROOT))
+except Exception:
+    pass
 
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -739,14 +751,39 @@ class OGKTrayApp:
             self._stop_event.set()
 
 
+def _read_ipc_token_readonly(db_path: Path) -> str | None:
+    """Read local_ipc_token without requiring write permissions on ProgramData."""
+    if not db_path.exists():
+        return None
+    for uri in (f"file:{db_path.as_posix()}?mode=ro", f"file:{db_path.as_posix()}?mode=ro&immutable=1"):
+        try:
+            conn = sqlite3.connect(uri, uri=True, timeout=3.0)
+            try:
+                row = conn.execute("SELECT local_ipc_token FROM device_identity WHERE id = 1").fetchone()
+                if row and row[0]:
+                    return str(row[0])
+            finally:
+                conn.close()
+        except Exception:
+            continue
+    return None
+
+
 def main() -> None:
     cfg = AgentConfig.from_env()
-    repo = AgentRepository(AgentLocalDB(cfg.db_path))
-    identity = repo.get_identity()
-    if identity is None:
+    ipc_token = _read_ipc_token_readonly(cfg.db_path)
+    if ipc_token is None:
+        try:
+            repo = AgentRepository(AgentLocalDB(cfg.db_path))
+            identity = repo.get_identity()
+            ipc_token = identity["local_ipc_token"] if identity else None
+        except Exception as exc:
+            logger.error("Failed to read KidGate identity from %s: %s", cfg.db_path, exc)
+            ipc_token = None
+    if ipc_token is None:
         print("KidGate Agent is not enrolled yet. Run `python -m agent.scripts.enroll` first.")
         return
-    app = OGKTrayApp(cfg, ipc_token=identity["local_ipc_token"])
+    app = OGKTrayApp(cfg, ipc_token=ipc_token)
     app.run()
 
 

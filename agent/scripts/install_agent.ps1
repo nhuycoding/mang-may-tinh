@@ -48,7 +48,8 @@ sc.exe failureflag OGKAgent 1 | Out-Null
 Write-Host "[OGK] 5. Registering OGK Tray UI for interactive user sessions (HKLM Run)..." -ForegroundColor Cyan
 $PythonW = Join-Path (Split-Path $PythonExe -Parent) "pythonw.exe"
 if (-not (Test-Path $PythonW)) { $PythonW = $PythonExe }
-$TrayCmd = "`"$PythonW`" -m agent.src.tray.tray_app"
+$TrayScript = Join-Path $ProjectRoot "agent\src\tray\tray_app.py"
+$TrayCmd = "`"$PythonW`" `"$TrayScript`""
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "KidGateTray" -Value $TrayCmd
 
 if ($ConfigureLocalDNS) {

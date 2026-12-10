@@ -811,10 +811,14 @@ class AgentCore:
             # MANDATORY Anti-Abuse Watchdog: no stealth mode!
             if self.enable_tray_watchdog:
                 if (now_mono - self._last_tray_heartbeat_mono) > self.config.tray_watchdog_timeout_sec:
-                    self._log_and_self_terminate(
-                        f"Tray UI unresponsive for > {self.config.tray_watchdog_timeout_sec}s"
-                    )
-                    break
+                    if not self._is_user_desktop_active():
+                        # Wait patiently while PC is still on Windows Login screen after reboot
+                        self._last_tray_heartbeat_mono = now_mono
+                    else:
+                        self._log_and_self_terminate(
+                            f"Tray UI unresponsive for > {self.config.tray_watchdog_timeout_sec}s"
+                        )
+                        break
 
             # F2 (NEN CO): Guard against manual Windows DNS override (e.g. changing back to 8.8.8.8)
             if (
@@ -887,6 +891,21 @@ class AgentCore:
             self._stop_event.wait(timeout=1.5)
 
         self.stop()
+
+    @staticmethod
+    def _is_user_desktop_active() -> bool:
+        """Return True if an interactive user desktop (explorer.exe) is running."""
+        if sys.platform != "win32":
+            return True
+        try:
+            import psutil
+
+            return any(
+                (p.info.get("name") or "").lower() == "explorer.exe"
+                for p in psutil.process_iter(["name"])
+            )
+        except Exception:
+            return True
 
     def stop(self) -> None:
         self._stop_event.set()
