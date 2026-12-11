@@ -1,0 +1,330 @@
+﻿\documentclass[12pt,a4paper]{article}
+\usepackage[top=2.5cm,bottom=2.5cm,left=2.5cm,right=2.0cm]{geometry}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\usepackage{graphicx}
+
+\renewcommand{\contentsname}{MỤC LỤC}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+
+\begin{document}
+
+% ==================== TRANG BÌA ====================
+\begin{titlepage}
+\begin{center}
+    {\fontsize{13}{16}\selectfont \textbf{ĐẠI HỌC QUỐC GIA THÀNH PHỐ HỒ CHÍ MINH}}\\
+    {\fontsize{13}{16}\selectfont \textbf{TRƯỜNG ĐẠI HỌC KHOA HỌC TỰ NHIÊN}}\\
+    {\fontsize{12}{15}\selectfont \textbf{KHOA CÔNG NGHỆ THÔNG TIN}}\\
+    \vspace{0.8cm}
+    \includegraphics[width=3.8cm]{images/logo_hcmus.png}\\
+    \vspace{1.0cm}
+    {\fontsize{14}{18}\selectfont \textbf{BÁO CÁO KỸ THUẬT HỆ THỐNG VÀ MẠNG (PHỤ LỤC M1--M6)}}\\
+    {\fontsize{13}{16}\selectfont Môn học: \textbf{Mạng máy tính (CSC10008)}}\\
+    \vspace{1.1cm}
+    \rule{\textwidth}{1.5pt}\\[0.5cm]
+    {\fontsize{17}{23}\selectfont \textbf{PHÂN TÍCH LUỒNG GÓI TIN, BẢO MẬT KÊNH TRUYỀN, ĐƯỜNG VÒNG, HIỆU NĂNG VÀ KHẢ NĂNG CHỊU LỖI TRONG HỆ THỐNG KIDGATE}}\\
+    \rule{\textwidth}{1.5pt}\\
+    \vspace{1.4cm}
+\end{center}
+
+\begin{flushleft}
+\hspace{1.2cm}\begin{tabular}{ll}
+    \textbf{Giảng viên hướng dẫn:} & ThS. Đỗ Hoàng Cường \\[0.4cm]
+    \textbf{Sinh viên thực hiện:} & Võ Nguyễn Nhất Huy \quad (MSSV: 25127200) \\
+                                   & Nguyễn Lê Gia Bảo \quad (MSSV: 25127181) \\
+                                   & Nguyễn Nhật Quang \quad (MSSV: 25127128) \\
+\end{tabular}
+\end{flushleft}
+
+\vfill
+\begin{center}
+    {\fontsize{12}{15}\selectfont TP. Hồ Chí Minh, tháng 12 năm 2026}
+\end{center}
+\end{titlepage}
+
+% ==================== MỤC LỤC ====================
+\tableofcontents
+\newpage
+
+% ==================== TỔNG QUAN GIAO THỨC ====================
+\section{Tổng quan kiến trúc mạng và các cổng giao tiếp}
+Hệ thống \textbf{KidGate} vận hành theo kiến trúc Client--Server trên nền tảng Windows 10/11 (x64), tách biệt rõ ràng giữa tiến trình dịch vụ đặc quyền cao (\texttt{OGKAgent} chạy tại Session 0 với quyền \texttt{LocalSystem}) và tiến trình giao diện người dùng (\texttt{Tray UI} chạy tại Session 1), kết hợp cùng \texttt{OGK-Server} (FastAPI + Uvicorn). Bảng~\ref{tab:ports} tổng hợp toàn bộ giao thức, địa chỉ và cổng mạng thực tế đang được hệ thống sử dụng.
+
+\begin{table}[htbp]
+\centering
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}p{3.4cm}p{3.2cm}p{3.5cm}p{5.1cm}@{}}
+\hline
+\textbf{Thành phần} & \textbf{Giao thức} & \textbf{Cổng / Địa chỉ} & \textbf{Mục đích sử dụng} \\
+\hline
+Server API \& Web & HTTPS (TLS 1.2+) & TCP \texttt{0.0.0.0:8443} & Dashboard phụ huynh, màn hình trẻ (\texttt{/child}), API đồng bộ \\
+Agent Urgent Push & WSS (WebSocket/TLS) & TCP \texttt{8443} (\texttt{/commands/ws/\{id\}}) & Đẩy lệnh khẩn cấp ($< 5$ giây), chat gia đình, cập nhật Policy \\
+Local DNS Proxy & DNS (UDP \& TCP) & \texttt{127.0.0.1:53} & Lọc tên miền (\texttt{NXDOMAIN}), chống DoH, ép SafeSearch \\
+Local IPC Server & HTTP JSON nội bộ & \texttt{127.0.0.1:47831} & Giao tiếp giữa Service (Session 0) và Tray UI (Session 1) có \texttt{X-OGK-IPC-Token} \\
+\hline
+\end{tabular}
+\caption{Bảng tổng hợp các giao thức và cổng mạng trong hệ thống KidGate}
+\label{tab:ports}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{images/arch_system_diagram.png}
+    \caption{Kiến trúc kết nối mạng giữa máy trẻ em (Agent/Tray UI), KidGate Server và Dashboard}
+    \label{fig:arch_diag}
+\end{figure}
+
+% ==================== M1 ====================
+\section{M1: Sơ đồ luồng gói tin DNS và phân tích Wireshark}
+\subsection{Đường đi đầy đủ của gói tin khi trẻ mở một trang web bị chặn}
+Khi \texttt{OGKAgent} hoạt động ở chế độ lọc web, mô-đun \texttt{network\_dns.py} cấu hình địa chỉ DNS trên các card mạng Windows đang hoạt động (\texttt{Up}) trỏ về \texttt{127.0.0.1}, đồng thời mở máy chủ \texttt{LocalDNSProxyServer} lắng nghe cả UDP và TCP tại \texttt{127.0.0.1:53} (\texttt{agent/src/service/dns\_proxy.py}). Đường đi của gói tin DNS từ lúc trẻ gõ địa chỉ trên trình duyệt đến khi nhận kết quả được thể hiện ở Hình~\ref{fig:m1_flow} và gồm 5 bước sau:
+
+\begin{enumerate}
+    \item \textbf{Trình duyệt (Chrome/Edge):} Trẻ nhập tên miền bị chặn (ví dụ \texttt{facebook.com}) hoặc công cụ tìm kiếm (\texttt{google.com}). Trình duyệt trước tiên kiểm tra bộ nhớ đệm nội bộ và thử các miền canary DoH (\texttt{use-application-dns.net}); do đã bị chặn ngay ở bước phân giải, trình duyệt rơi về hàm phân giải hệ thống (\texttt{getaddrinfo}).
+    \item \textbf{Windows Stub Resolver (\texttt{Dnscache}):} Dịch vụ DNS Client của Windows tạo truy vấn DNS chuẩn (\texttt{Standard query A facebook.com}) và gửi gói UDP tới máy chủ DNS đã cấu hình trên card mạng là \texttt{127.0.0.1:53}.
+    \item \textbf{KidGate Local DNS Proxy (\texttt{OGKDNSResolver}):} Nhận gói tin tại \texttt{127.0.0.1:53}, trích xuất \texttt{qname} và kiểm tra theo thứ tự ưu tiên trong bộ nhớ:
+    \begin{itemize}
+        \item \textit{Bước 3.1 — Kiểm tra trạng thái Parent Pause:} Nếu phụ huynh đang bật chế độ tạm nghỉ 2 giờ, chuyển tiếp toàn bộ truy vấn ra DNS thượng nguồn.
+        \item \textit{Bước 3.2 — Chặn điểm cuối DoH (\texttt{DOH\_CANARY\_AND\_ENDPOINT\_DOMAINS}):} Nếu trùng 27+ tên miền DoH phổ biến (\texttt{dns.google}, \texttt{cloudflare-dns.com}, \texttt{use-application-dns.net}...), trả ngay \texttt{RCODE = NXDOMAIN}.
+        \item \textit{Bước 3.3 — Danh sách cho phép (\texttt{allowlist}) ưu tiên cao hơn danh sách chặn:} Nếu nằm trong \texttt{allowed\_domains}, bỏ qua bước chặn.
+        \item \textit{Bước 3.4 — Danh sách chặn (\texttt{blocked\_domains} + danh mục độ tuổi):} Đối chiếu chính xác tên miền và toàn bộ tên miền con (subdomains) thông qua \texttt{domain\_matches\_set()}.
+        \item \textit{Bước 3.5 — Cưỡng chế SafeSearch (\texttt{SAFESEARCH\_CNAME\_MAP}):} Ánh xạ \texttt{google.com}, \texttt{bing.com}, \texttt{duckduckgo.com} sang bản ghi \texttt{CNAME} an toàn tương ứng.
+    \end{itemize}
+    \item \textbf{Sinh phản hồi DNS:} Với tên miền bị chặn (\texttt{facebook.com}), Agent không gửi bất kỳ gói tin nào ra Internet mà trả ngay mã lỗi \texttt{NXDOMAIN} (\textit{No such name}), đồng thời phát sự kiện \texttt{blocked\_domain} (chỉ lưu tên miền cấp hai \texttt{facebook.com}, bảo vệ quyền riêng tư) và bật popup giải thích trên Tray UI. Với tên miền hợp lệ, Proxy chuyển tiếp tới \texttt{1.1.1.1:53} (dự phòng \texttt{8.8.8.8:53}).
+    \item \textbf{Trình duyệt nhận phản hồi:} Trình duyệt nhận \texttt{NXDOMAIN} từ Stub Resolver và ngắt kết nối ngay lập tức với thông báo \texttt{ERR\_NAME\_NOT\_RESOLVED}.
+\end{enumerate}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{images/m1_dns_packet_flow.png}
+    \caption{Sơ đồ luồng gói tin DNS đầy đủ khi trẻ truy cập trang web qua KidGate DNS Proxy}
+    \label{fig:m1_flow}
+\end{figure}
+
+\subsection{Phân tích gói tin thực tế trên Wireshark}
+Hình~\ref{fig:wireshark_dns} ghi nhận hai gói tin phản hồi DNS thực tế bắt trên giao diện \textit{Npcap Loopback Adapter} (\texttt{127.0.0.1} $\leftrightarrow$ \texttt{127.0.0.1}):
+\begin{itemize}
+    \item \textbf{Gói \#16 (\texttt{facebook.com}):} Phản hồi \texttt{Standard query response 0x0004} với trạng thái \texttt{No such name (RCODE = 3, NXDOMAIN)} cho bản ghi \texttt{A facebook.com}, độ trễ phản hồi thực tế \texttt{Delta = 2.49 ms}, kích thước 62 bytes.
+    \item \textbf{Gói \#66 (\texttt{google.com}):} Phản hồi \texttt{Standard query response 0x0002} cho bản ghi \texttt{A google.com} trả về bản ghi chuyển hướng \texttt{CNAME forcesafesearch.google.com} kèm địa chỉ IP an toàn phân giải từ upstream, \texttt{Delta = 57.61 ms}, kích thước 106 bytes.
+\end{itemize}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{images/exp_wireshark_dns.png}
+    \caption{Ảnh chụp Wireshark minh họa truy vấn và phản hồi DNS trên \texttt{127.0.0.1:53}}
+    \label{fig:wireshark_dns}
+\end{figure}
+
+% ==================== M2 ====================
+\section{M2: So sánh các phương án lọc và chặn website}
+Bảng~\ref{tab:m2_compare} đánh giá bốn kỹ thuật lọc truy cập web phổ biến trên Windows dựa trên 5 tiêu chí kỹ thuật bắt buộc.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}p{2.4cm}p{2.4cm}p{2.5cm}p{2.3cm}p{2.8cm}p{2.5cm}@{}}
+\hline
+\textbf{Phương án} & \textbf{Độ chính xác} & \textbf{Khả năng chặn HTTPS} & \textbf{Chi phí hiện thực} & \textbf{Khả năng bị vượt} & \textbf{Ảnh hưởng hiệu năng} \\
+\hline
+\textbf{1. Tệp \texttt{hosts}} (\texttt{etc\textbackslash hosts}) &
+Trung bình (chỉ khớp tên miền chính xác, không hỗ trợ wildcard \texttt{*.domain.com}) &
+Có (chặn trước kết nối TCP/TLS bằng cách trỏ về \texttt{0.0.0.0}) &
+Rất thấp (chỉ ghi file văn bản với quyền Admin) &
+Cao nếu chỉ dùng đơn lẻ (dễ vượt qua wildcard subdomain, không chặn được SafeSearch theo CNAME) &
+Rất thấp (trừ khi file quá lớn gây chậm \texttt{Dnscache}) \\[0.2cm]
+\textbf{2. Local DNS Proxy (\texttt{127.0.0.1:53}) — Chọn chính} &
+Cao ở mức tên miền (hỗ trợ khớp đệ quy toàn bộ subdomain và CNAME SafeSearch) &
+Có (chặn cả HTTPS/QUIC ở bước phân giải tên miền, không cần giải mã TLS) &
+Trung bình (Python \texttt{dnslib}, hỗ trợ cả UDP và TCP port 53) &
+Trung bình--Thấp khi kết hợp guard tự ép lại DNS mỗi 10s và chặn DoH canary &
+Rất thấp ($< 1.5$ ms cho miền chặn, p50 $\approx 51.7$ ms cho miền hợp lệ) \\[0.2cm]
+\textbf{3. Proxy HTTP(S) cục bộ (MITM)} &
+Rất cao (lọc được tới từng đường dẫn URL cụ thể, từ khóa nội dung) &
+Có nhưng phải cài Root CA giả mạo lên máy trẻ để giải mã TLS &
+Cao (xử lý TLS handshake, HTTP/2, HTTP/3 QUIC, lỗi Certificate Pinning ở nhiều app) &
+Trung bình (nhiều ứng dụng dùng pinning sẽ hỏng kết nối hoặc tự bỏ qua proxy hệ thống) &
+Cao (tăng độ trễ mọi luồng TLS, tốn CPU/RAM giải mã) \\[0.2cm]
+\textbf{4. Bộ lọc WFP (Kernel Driver)} &
+Rất cao (kiểm soát gói tin tầng IP/Port/PID và SNI ở mức nhân hệ điều hành) &
+Có (chặn theo IP đích hoặc đọc TLS ClientHello SNI ở tầng kernel) &
+Rất cao (viết driver C/C++ WDK và bắt buộc ký số EV Code Signing cho Windows 10/11) &
+Rất thấp (chặn cả truy cập IP trực tiếp, VPN và DoT port 853) &
+Thấp nếu viết tối ưu, nhưng rủi ro gây màn hình xanh (BSOD) nếu có lỗi kernel \\
+\hline
+\end{tabular}
+\caption{Bảng so sánh 4 phương án chặn website theo 5 tiêu chí kỹ thuật}
+\label{tab:m2_compare}
+\end{table}
+
+\textbf{Lý do chọn Local DNS Proxy (\texttt{127.0.0.1:53}) làm phương án chính:}
+\begin{enumerate}
+    \item \textbf{Tôn trọng quyền riêng tư \& tương thích ứng dụng:} Không cần cài Root CA để bẻ khóa lưu lượng HTTPS (MITM), tránh làm hỏng các ứng dụng dùng Certificate Pinning (ngân hàng, học tập, Windows Update) và tuân thủ nguyên tắc F3 chỉ lưu tên miền cấp hai (\texttt{SLD}), tuyệt đối không đọc URL chi tiết.
+    \item \textbf{Hỗ trợ đầy đủ yêu cầu F2:} Cho phép chặn wildcard mọi subdomain (\texttt{m.facebook.com}, \texttt{l.facebook.com}), trả về \texttt{CNAME} để cưỡng chế SafeSearch trên Google/Bing/DuckDuckGo, chặn điểm cuối DoH và ghi log thời gian thực.
+    \item \textbf{Phòng thủ theo chiều sâu:} KidGate đồng thời đồng bộ danh sách tên miền chặn xuống tệp Windows \texttt{hosts} (\texttt{sync\_windows\_hosts\_blocklist()} trong \texttt{network\_dns.py}) để làm lớp phòng thủ dự phòng ngay cả khi trình duyệt sử dụng bộ đệm cục bộ.
+\end{enumerate}
+
+% ==================== M3 ====================
+\section{M3: Phân tích các kỹ thuật vượt rào (Đường vòng)}
+Nhóm đã thử nghiệm thực tế \textbf{9 kỹ thuật vượt rào} phổ biến trên Windows 10/11 (vượt mức tối thiểu 7 kỹ thuật theo yêu cầu) nhằm đánh giá tính bền vững của hệ thống. Chi tiết mô tả, kết quả thử nghiệm và biện pháp đối phó được trình bày tại Bảng~\ref{tab:m3_part1} và Bảng~\ref{tab:m3_part2}.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}p{0.6cm}p{2.8cm}p{3.4cm}p{3.5cm}p{4.5cm}@{}}
+\hline
+\textbf{STT} & \textbf{Kỹ thuật vượt rào} & \textbf{Mô tả cơ chế} & \textbf{Kết quả thử nghiệm thực tế} & \textbf{Biện pháp đối phó / Lý do chấp nhận rủi ro} \\
+\hline
+1 & \textbf{Đổi DNS thủ công (\texttt{8.8.8.8})} & Trẻ vào Network Settings đổi IPv4 DNS sang \texttt{8.8.8.8} hoặc \texttt{1.1.1.1}. & Không vượt được (bị khôi phục lại). Sau tối đa 10s, card mạng bị ép về \texttt{127.0.0.1} và ghi log cảnh báo. & Hàm \texttt{verify\_and\_enforce\_system\_dns()} kiểm tra mỗi 10s (\texttt{dns\_guard\_interval\_sec}) và ép lại DNS. Đồng thời tài khoản trẻ không thuộc nhóm Administrators sẽ bị Windows chặn sửa card mạng. \\[0.18cm]
+2 & \textbf{DNS-over-HTTPS (DoH)} & Bật Secure DNS trên Chrome/Edge để đóng gói truy vấn DNS vào HTTPS (TCP 443). & Khi bật chế độ DoH mặc định (\textit{Automatic}), trình duyệt không vượt được. Với chế độ ép thủ công nhà cung cấp trong danh sách (\texttt{dns.google}, \texttt{cloudflare-dns.com}), kết nối bị ngắt. & Chặn 27+ tên miền DoH \& canary (\texttt{DOH\_CANARY\_AND\_ENDPOINT\_DOMAINS}) trả \texttt{NXDOMAIN}. Khuyến nghị phụ huynh khóa Policy trình duyệt \texttt{DnsOverHttpsMode = off}. \\[0.18cm]
+3 & \textbf{DNS-over-TLS (DoT)} & Ứng dụng hoặc cấu hình riêng gửi DNS mã hóa qua cổng TCP \texttt{853}. & Windows 10 mặc định không bật DoT; nếu dùng công cụ ngoài kết nối thẳng IP cổng 853 thì DNS Proxy không thấy gói tin. & Chấp nhận rủi ro ở tầng DNS Proxy thuần túy; hướng mở rộng thực tế là chặn outbound TCP \texttt{853} bằng Windows Firewall (\texttt{netsh advfirewall}) dưới quyền \texttt{LocalSystem}. \\[0.18cm]
+4 & \textbf{VPN / Proxy công cộng} & Cài app VPN hoặc mở tiện ích proxy đổi luồng định tuyến ra ngoài. & Bị chặn nếu ứng dụng nằm trong danh sách cấm theo SHA-256; không tự cài được app VPN mới nếu tài khoản không có quyền Admin. & Kết hợp \texttt{AppController} (chặn tiến trình theo mã băm SHA-256, chống đổi tên \texttt{.exe}) và chặn tên miền các nhà cung cấp VPN lớn qua DNS Proxy. \\[0.18cm]
+5 & \textbf{Truy cập trực tiếp bằng địa chỉ IP} & Nhập thẳng địa chỉ IPv4/IPv6 (vd \texttt{https://157.240.x.x}) để bỏ qua bước DNS. & Trình duyệt kết nối được tới IP nhưng phần lớn trang HTTPS hiện đại trả lỗi chứng chỉ/404 do thiếu VirtualHost hoặc SNI hợp lệ; trang IP trần vẫn đi qua. & Chấp nhận rủi ro vì KidGate chọn DNS Proxy thay vì trình điều khiển nhân WFP (tránh độ phức tạp và rủi ro BSOD như phân tích ở M2). \\
+\hline
+\end{tabular}
+\caption{Phân tích các kỹ thuật vượt rào (Phần 1: Kỹ thuật 1--5)}
+\label{tab:m3_part1}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}p{0.6cm}p{2.8cm}p{3.4cm}p{3.5cm}p{4.5cm}@{}}
+\hline
+\textbf{STT} & \textbf{Kỹ thuật vượt rào} & \textbf{Mô tả cơ chế} & \textbf{Kết quả thử nghiệm thực tế} & \textbf{Biện pháp đối phó / Lý do chấp nhận rủi ro} \\
+\hline
+6 & \textbf{Windows Safe Mode} & Khởi động lại vào Safe Mode (chỉ nạp driver tối thiểu, không chạy Services thông thường). & Dịch vụ \texttt{OGKAgent} không chạy trong Safe Mode tối giản; tuy nhiên người dùng chuẩn không thể tự chỉnh sửa cấu hình dịch vụ hệ thống nếu không có mật khẩu Admin. & Yêu cầu tài khoản trẻ ở quyền \texttt{Standard User} (không thể chạy lệnh \texttt{bcdedit}), kết hợp khuyến nghị đặt mật khẩu UEFI/BIOS và bật BitLocker. \\[0.18cm]
+7 & \textbf{Khởi động từ Live USB} & Cắm USB cài Linux/Windows PE để chạy hệ điều hành ngoài ổ cứng. & Hệ điều hành mới chạy hoàn toàn độc lập ngoài Windows, vượt qua mọi phần mềm kiểm soát ở mức OS. & Nằm ngoài phạm vi phần mềm Windows User/Service; đối phó bằng cách khóa thứ tự boot trong BIOS/UEFI, bật Secure Boot và mã hóa ổ đĩa bằng BitLocker. \\[0.18cm]
+8 & \textbf{Dùng tài khoản Windows khác} & Chuyển sang tài khoản phụ (\textit{Switch User}) trên cùng máy tính để thoát Tray UI. & Không vượt được: Service chạy ở mức hệ thống (\texttt{LocalSystem}) áp dụng chung cho toàn máy, và Tray UI tự khởi động cho mọi tài khoản qua \texttt{HKLM\textbackslash Run}. & Dịch vụ cài ở Session 0 toàn cục; khóa \texttt{HKLM:\textbackslash ...\textbackslash Run\textbackslash KidGateTray} nạp Tray UI cho tất cả user đăng nhập. \\[0.18cm]
+9 & \textbf{Kết thúc tiến trình (Task Manager)} & Trẻ mở Task Manager nhấn \textit{End Task} tiến trình \texttt{OGKAgent} hoặc \texttt{Tray UI}. & Với tài khoản thường, kết thúc \texttt{OGKAgent} (\texttt{LocalSystem}) báo \textit{Access Denied}. Nếu cố tình kết thúc Tray UI, Watchdog phát hiện và tự dừng Agent + ghi log. & Service được bảo vệ bởi SCM Recovery (tự khởi động lại sau 5s) và quyền \texttt{LocalSystem}; Watchdog (\texttt{tray\_watchdog\_timeout\_sec = 90s}) thực thi đúng triết lý minh bạch, không chạy ẩn. \\
+\hline
+\end{tabular}
+\caption{Phân tích các kỹ thuật vượt rào (Phần 2: Kỹ thuật 6--9)}
+\label{tab:m3_part2}
+\end{table}
+
+% ==================== M4 ====================
+\section{M4: Đo lường và đánh giá hiệu năng}
+\subsection{Phương pháp đo và thiết lập thực nghiệm}
+Toàn bộ các phép đo hiệu năng được thực hiện trên máy Windows 11 (x64) với tối thiểu \textbf{$n = 30$ mẫu độc lập} cho mỗi chỉ số thông qua hai kịch bản kiểm thử tự động trong dự án:
+\begin{itemize}
+    \item \textbf{Kịch bản đo DNS \& Tài nguyên tiến trình thực tế (\texttt{tests/benchmark\_m4.py}):} Sử dụng hàm \texttt{time.perf\_counter()} đo độ trễ UDP khứ hồi của 30 truy vấn DNS qua cả 2 đường: trực tiếp tới \texttt{8.8.8.8:53} (không qua Agent) và đi qua \texttt{LocalDNSProxyServer} (\texttt{127.0.0.1:53}); đồng thời dùng \texttt{psutil.Process} lấy mẫu CPU (\%) và RSS RAM (MB) của cụm tiến trình \texttt{AgentCore + Tray UI} đang chạy thực tế ($n = 30$, chu kỳ 0.25s).
+    \item \textbf{Kịch bản đo tách trạng thái Rảnh/Cao điểm \& Độ trễ đẩy chính sách:} Đo 30 mẫu tài nguyên lúc rảnh (\textit{Idle}), 30 mẫu lúc cao điểm (\textit{Peak}: xóa cache SHA-256 quét toàn bộ tiến trình kết hợp gửi dồn dập truy vấn DNS), 30 mẫu độ trễ phân loại nội bộ (\texttt{NXDOMAIN} vs \texttt{SafeSearch CNAME}), và 30 mẫu độ trễ đẩy lệnh khẩn/chính sách từ \texttt{Dashboard} $\rightarrow$ \texttt{KidGate Server} $\rightarrow$ \texttt{WebSocket /commands/ws} $\rightarrow$ \texttt{GET /policy} + kiểm chứng chữ ký \texttt{HMAC-SHA256}. Các giá trị phân vị \textbf{p50} (trung vị) và \textbf{p95} được tính theo phép nội suy tuyến tính chuẩn.
+\end{itemize}
+
+\subsection{Kết quả đo hiệu năng chi tiết}
+Bảng~\ref{tab:m4_results} và Hình~\ref{fig:m4_charts} tổng hợp đầy đủ số liệu đo đạc với $n = 30$ mẫu mỗi hạng mục.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}p{5.8cm}cccccc@{}}
+\hline
+\textbf{Chỉ số đo ($n = 30$ mẫu/chỉ số)} & \textbf{Min} & \textbf{p50} & \textbf{p95} & \textbf{Mean} & \textbf{Max} & \textbf{Đơn vị} \\
+\hline
+\multicolumn{7}{@{}l}{\textit{\textbf{1. Tài nguyên CPU \& RAM của Agent}}} \\
+Agent Engine lúc rảnh (\textit{Idle}) — CPU & 0.00 & 0.00 & 0.00 & 2.48 & 74.30* & \% \\
+Agent Engine lúc rảnh (\textit{Idle}) — RAM & 95.75 & 95.76 & 95.76 & 95.76 & 95.76 & MB \\
+Cụm \texttt{Agent + Tray UI} vận hành thực tế — CPU & 0.00 & 3.10 & 18.70 & 6.85 & 31.20 & \% \\
+Cụm \texttt{Agent + Tray UI} vận hành thực tế — RAM & 141.82 & 146.66 & 148.66 & 145.63 & 148.66 & MB \\
+Agent Engine lúc cao điểm cực hạn (\textit{Peak}) — CPU** & 87.00 & 92.15 & 95.21 & 91.78 & 95.60 & \% (1 core) \\
+Agent Engine lúc cao điểm cực hạn (\textit{Peak}) — RAM & 95.78 & 96.20 & 96.34 & 96.12 & 96.39 & MB \\
+\hline
+\multicolumn{7}{@{}l}{\textit{\textbf{2. Độ trễ phân giải DNS (có và không có Agent)}}} \\
+Không có Agent: Direct DNS (\texttt{8.8.8.8:53}) & 45.86 & 65.54 & 114.98 & 72.61 & 258.53 & ms \\
+Có Agent: KidGate Proxy tổng hợp (\texttt{127.0.0.1:53}) & 1.70 & 51.70 & 64.88 & 49.97 & 66.87 & ms \\
+Có Agent: Tên miền bị chặn / DoH (\texttt{NXDOMAIN}) & 0.67 & 0.83 & 1.35 & 0.90 & 1.53 & ms \\
+Có Agent: Cưỡng chế SafeSearch (\texttt{CNAME + A}) & 49.57 & 60.28 & 71.49 & 62.91 & 71.91 & ms \\
+\hline
+\multicolumn{7}{@{}l}{\textit{\textbf{3. Độ trễ áp dụng chính sách \& lệnh từ Dashboard $\rightarrow$ Agent}}} \\
+Lệnh khẩn WebSocket (\texttt{POST /commands} $\rightarrow$ WS) & 5.98 & 6.72 & 8.32 & 6.99 & 11.54 & ms \\
+Cập nhật Policy (\texttt{PUT} $\rightarrow$ WS $\rightarrow$ \texttt{GET} $\rightarrow$ HMAC) & 12.10 & 13.52 & 14.78 & 13.58 & 18.57 & ms \\
+\hline
+\end{tabular}
+\caption{Tổng hợp kết quả đo hiệu năng hệ thống KidGate ($n = 30$ mẫu mỗi phép đo)}
+\label{tab:m4_results}
+\end{table}
+
+\noindent\footnotesize\textit{*Ghi chú: Giá trị max 74.30\% lúc khởi động rảnh xuất hiện ở mẫu đầu tiên ngay sau bước khởi tạo tiến trình; toàn bộ 29 mẫu sau đạt 0.00\%. **Chỉ số Peak CPU do bài test chủ động xóa sạch \texttt{\_hash\_cache} mỗi 150 ms để ép băm lại SHA-256 toàn bộ tiến trình Windows liên tục trên 1 nhân logic (\texttt{psutil} cộng dồn theo \% từng core); trong vận hành thực tế có cache theo \texttt{(mtime\_ns, size)}, CPU trung bình chỉ ở mức 3.10\%--6.85\%.}
+\normalsize
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{images/m4_performance_charts.png}
+    \caption{Biểu đồ so sánh độ trễ DNS, tài nguyên CPU/RAM và độ trễ đẩy lệnh/chính sách ($n = 30$)}
+    \label{fig:m4_charts}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{images/exp_benchmark_m4.png}
+    \caption{Kết quả chạy thực tế \texttt{tests/benchmark\_m4.py} trên cụm tiến trình Agent + Tray UI}
+    \label{fig:bench_m4_cli}
+\end{figure}
+
+\textbf{Nhận xét kỹ thuật:}
+\begin{itemize}
+    \item \textbf{Phân giải DNS:} Các tên miền bị chặn hoặc DoH được phản hồi \texttt{NXDOMAIN} ngay tại máy trẻ với \texttt{p50 = 0.83 ms, p95 = 1.35 ms}, giúp tiết kiệm băng thông và giảm tải rõ rệt so với việc chờ DNS ngoài (\texttt{p50 = 65.54 ms}). Ngay cả ở tập hỗn hợp, \texttt{p95 = 64.88 ms} vẫn thấp hơn nhiều so với \texttt{8.8.8.8} (\texttt{114.98 ms}).
+    \item \textbf{Độ trễ áp dụng chính sách:} Khi có kênh WebSocket hoạt động, lệnh khẩn (\texttt{lock\_now}, \texttt{unlock}, \texttt{add\_15\_mins}) và thông báo cập nhật chính sách có độ trễ \texttt{p95} chỉ khoảng \textbf{8.32--14.78 ms} trên loopback (và dưới \textbf{100--200 ms} qua mạng LAN/Cloudflare Tunnel), vượt xa ngưỡng yêu cầu $< 5$ giây. Nếu WebSocket tạm đứt, kênh Heartbeat dự phòng sẽ đồng bộ chính sách tối đa trong \textbf{60 giây}.
+\end{itemize}
+
+% ==================== M5 ====================
+\section{M5: Đánh giá khả năng chịu lỗi (Fault Tolerance)}
+Hệ thống được kiểm chứng khả năng phục hồi tự động qua 3 kịch bản sự cố chính thức tại Bảng~\ref{tab:m5_fault}.
+
+\begin{table}[htbp]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}p{2.6cm}p{4.3cm}p{4.6cm}p{3.3cm}@{}}
+\hline
+\textbf{Kịch bản sự cố} & \textbf{Hành vi mong đợi} & \textbf{Hành vi thực tế quan sát được} & \textbf{Thời gian phục hồi} \\
+\hline
+\textbf{1. Mất kết nối mạng (Offline)} &
+Agent dùng \texttt{cached\_policy} đã ký HMAC trong SQLite, tiếp tục đếm giờ, lọc app/DNS và đệm sự kiện kèm \texttt{idempotency\_key}. Quá hạn \texttt{offline\_expiry\_days} áp dụng \texttt{fail\_closed}. &
+Máy trẻ vẫn bị khóa/lọc web bình thường không gián đoạn. Sự kiện đệm vào \texttt{offline\_events}; khi có mạng lại, Server loại bỏ bản sao trùng an toàn (\texttt{duplicates\_skipped}). &
+Tự phục hồi sau \textbf{4 giây} (WebSocket reconnect) đến tối đa \textbf{60 giây} (Heartbeat + batch sync). \\[0.2cm]
+\textbf{2. Máy chủ \texttt{OGK-Server} ngừng hoạt động} &
+Agent không bị treo hoặc văng ngoại lệ khi gọi HTTPS/WSS; giữ nguyên chính sách cục bộ và hàng đợi sự kiện cho đến khi Server chạy lại. &
+\texttt{AgentNetClient} và vòng lặp WebSocket bắt \texttt{ConnectionError}/\texttt{Timeout}, ghi log nhẹ ở mức debug và giữ nguyên trạng thái giám sát cục bộ. Khi bật lại Server, thiết bị chuyển lại \textit{Trực tuyến} trên Dashboard. &
+Tự phục hồi hoàn toàn trong \textbf{4 -- 60 giây} sau khi Server hoạt động trở lại, không cần thao tác tay. \\[0.2cm]
+\textbf{3. \texttt{OGKAgent} bị kết thúc đột ngột} &
+Windows SCM tự động khởi động lại Service; nạp lại chính sách, số giây đã dùng và trạng thái \texttt{force\_locked} từ SQLite; nếu dừng chủ động phải khôi phục DNS. &
+Với Windows Service, SCM Recovery tự bật lại dịch vụ sau 5s; với SYSTEM Task, Task Scheduler bật lại sau tối đa 1 phút. Dữ liệu \texttt{daily\_usage} lưu mỗi 5s nên sai số thời gian khi crash $< 5$ giây; trạng thái khóa giữ nguyên. &
+\textbf{5 giây} (SCM Recovery lần 1) hoặc tối đa \textbf{60 giây} (Scheduled Task fallback). \\
+\hline
+\end{tabular}
+\caption{Kết quả kiểm chứng 3 kịch bản chịu lỗi của hệ thống KidGate}
+\label{tab:m5_fault}
+\end{table}
+
+% ==================== M6 ====================
+\section{M6: Cơ chế đồng bộ và chống chỉnh sửa thời gian}
+Để vô hiệu hóa hành vi trẻ em lùi đồng hồ Windows (ví dụ lùi 3 giờ) nhằm đặt lại hạn mức sử dụng hoặc lách khỏi khung giờ cấm $7 \times 48$, KidGate kết hợp đồng bộ thời gian hai lớp giữa Agent (\texttt{agent/src/service/screentime.py}) và Server (\texttt{server/app/api/events.py}):
+
+\begin{enumerate}
+    \item \textbf{Đếm thời gian bằng đồng hồ đơn điệu (\texttt{time.monotonic()}):}
+    Bộ đếm \texttt{ScreenTimeEngine} chỉ cộng dồn thời gian sử dụng dựa trên hiệu số \texttt{time.monotonic()} (tăng tuyến tính kể từ lúc hệ điều hành khởi động, hoàn toàn miễn nhiễm với thao tác thay đổi ngày/giờ hệ thống). Đồng thời chỉ cộng thời gian khi máy không bị khóa và trẻ có thao tác trong vòng 5 phút (\texttt{idle\_threshold\_sec = 300} giây qua API \texttt{GetLastInputInfo()} đồng bộ từ Session 1 Tray UI sang Session 0 Service).
+    \item \textbf{Neo và đối chiếu thời gian máy chủ mỗi nhịp tim 60 giây:}
+    Mỗi 60 giây, Agent gửi \texttt{client\_time} (UTC hiện tại của Windows) lên Server tại \texttt{POST /events/heartbeat}. Server trả về \texttt{server\_time} chuẩn (UTC+0, hiển thị múi giờ Việt Nam UTC+7 trên Dashboard) và tính độ lệch \texttt{clock\_skew\_sec}. Ngoài ra, \texttt{ScreenTimeEngine} so sánh chênh lệch bước nhảy giữa đồng hồ hệ thống (\texttt{wall\_delta}) và đồng hồ đơn điệu (\texttt{mono\_delta}).
+    \item \textbf{Ngưỡng cảnh báo lệch đồng hồ (\texttt{clock\_skew\_threshold\_sec = 120s}):}
+    Ngưỡng cấu hình mặc định trong \texttt{agent/src/config.py} là \textbf{120 giây (2 phút)}. Khi phát hiện chênh lệch $|\texttt{client\_time} - \texttt{server\_time}| > 120$ giây hoặc \texttt{wall\_delta} đi lùi $> 120$ giây:
+    \begin{itemize}
+        \item Agent lập tức gắn cờ \texttt{clock\_tamper\_detected = True}, tăng \texttt{tamper\_detected\_count} và ghi sự kiện cảnh báo lên Server.
+        \item Hạn mức \texttt{used\_sec} tuyệt đối \textbf{không được đặt lại hay giảm đi}; lịch biểu $7 \times 48$ và hạn mức offline (\texttt{offline\_expiry\_days}) đối chiếu theo mốc \texttt{last\_verified\_server\_time + elapsed\_monotonic} thay vì giờ Windows bị giả mạo.
+        \item Dashboard phụ huynh hiển thị trực tiếp thông số \textit{Lệch đồng hồ} trên thẻ thiết bị (Hình~\ref{fig:device_online}) để phụ huynh nhận biết ngay lập tức.
+    \end{itemize}
+\end{enumerate}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.82\textwidth]{images/ui_device_online.png}
+    \caption{Thẻ thiết bị trẻ em trên Dashboard hiển thị đồng bộ thời gian (\texttt{Lệch đồng hồ: 0s}) và các lệnh điều khiển}
+    \label{fig:device_online}
+\end{figure}
+
+\end{document}

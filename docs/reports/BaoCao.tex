@@ -1,0 +1,167 @@
+﻿\documentclass[12pt,a4paper]{article}
+\usepackage[top=2.5cm,bottom=2.5cm,left=2.5cm,right=2.0cm]{geometry}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\usepackage{graphicx}
+
+\renewcommand{\contentsname}{MỤC LỤC}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+
+
+\newcommand{\placeholder}[1]{%
+\begin{figure}[htbp]
+    \centering
+    \fbox{\parbox{0.85\textwidth}{\centering \vspace{2.2cm} {\textbf{[CHÈN ẢNH TẠI ĐÂY]}} \\ \vspace{0.3cm} \small\textit{#1} \vspace{2.2cm}}}
+    \caption{#1}
+\end{figure}
+}
+
+\begin{document}
+
+% ==================== TRANG BÌA ====================
+\begin{titlepage}
+\begin{center}
+    {\fontsize{13}{16}\selectfont \textbf{ĐẠI HỌC QUỐC GIA THÀNH PHỐ HỒ CHÍ MINH}}\\
+    {\fontsize{13}{16}\selectfont \textbf{TRƯỜNG ĐẠI HỌC KHOA HỌC TỰ NHIÊN}}\\
+    {\fontsize{12}{15}\selectfont \textbf{KHOA CÔNG NGHỆ THÔNG TIN}}\\
+    \vspace{0.8cm}
+    \includegraphics[width=3.8cm]{images/logo_hcmus.png}\\
+    \vspace{1.0cm}
+    {\fontsize{14}{18}\selectfont \textbf{BÁO CÁO ĐỒ ÁN MÔN HỌC}}\\
+    {\fontsize{13}{16}\selectfont Môn học: \textbf{Mạng máy tính (CSC10008)}}\\
+    \vspace{1.2cm}
+    \rule{\textwidth}{1.5pt}\\[0.5cm]
+    {\fontsize{18}{24}\selectfont \textbf{HỆ THỐNG QUẢN LÝ THỜI GIAN VÀ LỌC WEB AN TOÀN CHO TRẺ EM (KIDGATE)}}\\
+    \rule{\textwidth}{1.5pt}\\
+    \vspace{1.5cm}
+\end{center}
+
+\begin{flushleft}
+\hspace{1.2cm}\begin{tabular}{ll}
+    \textbf{Giảng viên hướng dẫn:} & ThS. Đỗ Hoàng Cường \\[0.4cm]
+    \textbf{Sinh viên thực hiện:} & Võ Nguyễn Nhất Huy \quad (MSSV: 25127200) \\
+                                   & Nguyễn Lê Gia Bảo \quad (MSSV: 25127181) \\
+                                   & Nguyễn Nhật Quang \quad (MSSV: 25127128) \\
+\end{tabular}
+\end{flushleft}
+
+\vfill
+\begin{center}
+    {\fontsize{12}{15}\selectfont TP. Hồ Chí Minh, ngày 20 tháng 12 năm 2026}
+\end{center}
+\end{titlepage}
+
+% ==================== MỤC LỤC ====================
+\tableofcontents
+\newpage
+
+% ==================== NỘI DUNG ====================
+\section{Giới thiệu đề tài}
+\subsection{Bối cảnh và động lực}
+Trong bối cảnh học tập trực tuyến và sử dụng máy tính cá nhân ngày càng phổ biến đối với học sinh, việc cân bằng giữa thời gian học tập, giải trí và bảo vệ trẻ em khỏi các nội dung độc hại trên Internet trở thành nhu cầu cấp thiết của nhiều gia đình. Các giải pháp kiểm soát phụ huynh (Parental Control) thương mại thường có chi phí cao, đóng mã nguồn, hoặc gửi toàn bộ lịch sử duyệt web lên máy chủ đám mây gây lo ngại về quyền riêng tư.
+
+Xuất phát từ thực tế đó, nhóm đã thiết kế và xây dựng hệ thống \textbf{KidGate (Open Guardian Kit)} — một giải pháp quản lý thời gian sử dụng máy tính và lọc web an toàn cho trẻ em theo mô hình \textbf{Client--Server} trên nền tảng Windows, bảo mật đầu cuối bằng TLS, hoạt động bền bỉ ngay cả khi mất kết nối mạng (Offline-first) và tôn trọng quyền riêng tư.
+
+\subsection{Mục tiêu đồ án}
+\begin{itemize}
+    \item Xây dựng \textbf{Server trung tâm} (FastAPI + SQLite + WebSocket) quản lý tài khoản phụ huynh, thiết bị trẻ em, chính sách sử dụng (Policy) và nhật ký sự kiện.
+    \item Xây dựng \textbf{Agent chạy nền trên Windows} (LocalSystem Service + Tray UI) thực thi giới hạn thời gian theo ngày và khung giờ 7$\times$48, khóa máy chống gian lận (kể cả khi đổi giờ hệ thống hoặc khởi động lại máy), lọc ứng dụng theo mã băm SHA-256 và lọc tên miền thông qua Local DNS Proxy (\texttt{127.0.0.1:53}).
+    \item Xây dựng \textbf{Dashboard Web cho phụ huynh} trực quan, hỗ trợ điều khiển từ xa theo thời gian thực (khóa/mở khóa, cộng thêm giờ, nhắn tin hai chiều, chụp ảnh màn hình minh bạch).
+\end{itemize}
+
+\section{Phân công công việc và mức độ đóng góp}
+Nhóm gồm 3 thành viên phối hợp thực hiện toàn bộ đồ án theo quy trình phân chia module rõ ràng, mức độ đóng góp đồng đều (\textbf{33.3\%} mỗi thành viên):
+
+\begin{table}[htbp]
+\centering
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}p{4.2cm}p{2.2cm}p{7.8cm}c@{}}
+\hline
+\textbf{Thành viên} & \textbf{MSSV} & \textbf{Nhiệm vụ phụ trách} & \textbf{Đóng góp} \\
+\hline
+Võ Nguyễn Nhất Huy & 25127200 & Thiết kế kiến trúc Server (FastAPI, SQLite, JWT/Argon2id, 2FA TOTP), WebSocket lệnh khẩn cấp, ghép nối thiết bị 8 ký tự, tài liệu mô hình đe dọa & 33.3\% \\
+Nguyễn Lê Gia Bảo & 25127181 & Phát triển Windows Agent (ScreenTime Engine chống tua giờ, khóa máy bền vững qua Reboot, Local DNS Proxy + SafeSearch, App Controller SHA-256), kịch bản benchmark \& unit test & 33.3\% \\
+Nguyễn Nhật Quang & 25127128 & Phát triển Parent Web Dashboard, Tray UI cho trẻ em, tính năng Family Chat hai chiều, chụp ảnh màn hình minh bạch, kiểm thử tích hợp \& đóng gói \texttt{start\_kidgate.bat} & 33.3\% \\
+\hline
+\end{tabular}
+\caption{Bảng phân công công việc và tỷ lệ đóng góp của các thành viên}
+\end{table}
+
+\section{Kiến trúc tổng thể hệ thống}
+Hệ thống KidGate gồm 3 thành phần chính giao tiếp qua mạng:
+\begin{enumerate}
+    \item \textbf{Parent Web Dashboard}: Giao diện web phục vụ trên cổng \texttt{8443} (HTTPS/TLS), cho phép phụ huynh đăng nhập (hỗ trợ 2FA TOTP), tạo mã ghép nối 8 ký tự, cấu hình hạn mức thời gian, khung giờ 7$\times$48, danh sách chặn/cho phép ứng dụng \& tên miền, xem báo cáo và gửi lệnh khẩn cấp.
+    \item \textbf{KidGate Server}: Viết bằng Python (FastAPI + Uvicorn), lưu trữ dữ liệu trên SQLite (WAL mode), ký số Policy bằng HMAC-SHA256 và đẩy lệnh tức thời xuống Agent qua WebSocket (\texttt{/ws/agent}).
+    \item \textbf{Windows Agent \& Tray UI}: Chạy trên máy trẻ em gồm dịch vụ nền \texttt{AgentCore} (quản lý thời gian, DNS Proxy \texttt{127.0.0.1:53}, kiểm soát tiến trình) và ứng dụng khay hệ thống \texttt{Tray UI} giao tiếp nội bộ qua Local IPC (\texttt{127.0.0.1:47831}) có xác thực token.
+\end{enumerate}
+
+\section{Các tính năng chính đã hoàn thiện}
+\begin{itemize}
+    \item \textbf{Ghép nối an toàn (Device Enrollment)}: Phụ huynh tạo mã mời 8 ký tự có thời hạn 10 phút; Agent dùng mã này để đăng ký thiết bị, nhận cặp token JWT, khóa bí mật HMAC-SHA256 và ghim chứng chỉ TLS (Certificate Pinning).
+    \item \textbf{Quản lý thời gian chống gian lận (F1)}:
+    \begin{itemize}
+        \item Đếm thời gian bằng đồng hồ đơn điệu (\texttt{monotonic}) kết hợp neo thời gian Server; phát hiện và vô hiệu hóa hành vi tua ngược giờ Windows.
+        \item Tạm dừng đếm khi trẻ không tương tác (\texttt{GetLastInputInfo} idle $>$ 5 phút) hoặc khi màn hình đang khóa.
+        \item Hỗ trợ lịch biểu 7 ngày $\times$ 48 khung giờ (mỗi ô 30 phút), nhắc nhở nghỉ mắt 20-20-20 và chế độ \textit{Parent Pause}.
+        \item \textbf{Bền vững qua khởi động lại (Persistent Lock)}: Trạng thái khóa từ xa (\texttt{force\_locked}) được lưu xuống SQLite cục bộ, đảm bảo máy vẫn bị khóa ngay khi Windows khởi động lại.
+    \end{itemize}
+    \item \textbf{Lọc Web \& Ứng dụng (F2)}:
+    \begin{itemize}
+        \item Local DNS Proxy (\texttt{127.0.0.1:53}) chặn tên miền độc hại bằng \texttt{NXDOMAIN}, ép SafeSearch (\texttt{forcesafesearch.google.com}) và chặn DNS-over-HTTPS (DoH) để tránh vượt rào.
+        \item Kiểm soát ứng dụng theo mã băm SHA-256 (không bị đánh lừa khi đổi tên file \texttt{.exe}).
+    \end{itemize}
+    \item \textbf{Tương tác gia đình minh bạch}: Nhắn tin 2 chiều (Family Chat) với chấm đỏ thông báo trên Tray Icon, xin thêm giờ, hoàn thành nhiệm vụ nhận thưởng thời gian, và chụp ảnh màn hình có thông báo minh bạch cho trẻ.
+\end{itemize}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.96\textwidth]{images/ui_parent_overview.png}
+    \caption{Giao diện Parent Web Dashboard — Tab Tổng quan \& Báo cáo (trạng thái trực tuyến, KPI và biểu đồ 7 ngày)}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.96\textwidth]{images/ui_parent_policy.png}
+    \caption{Giao diện cấu hình Chính sách, Hạn mức \& Lịch biểu 7$\times$48 theo tuần}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.96\textwidth]{images/ui_child_view.jpg}
+    \caption{Giao diện Góc nhìn của Trẻ em (\texttt{/child}) và tính năng Trò chuyện hai chiều với ba mẹ}
+\end{figure}
+
+\section{Kết quả thực nghiệm và kiểm thử}
+\subsection{Kiểm thử đơn vị (Unit Tests)}
+Nhóm đã xây dựng bộ 34 bài kiểm thử tự động bằng \texttt{pytest} (25 unit tests và 9 integration tests) bao phủ các cơ chế cốt lõi: bộ đếm thời gian, chống tua giờ, khóa máy qua reboot, lọc DNS/SafeSearch/DoH, nhận diện SHA-256, mã hóa AES-GCM, HMAC-SHA256, Argon2id và 2FA TOTP. Kết quả đạt \textbf{34/34 PASSED (100\%)}.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{images/exp_unit_tests_34.png}
+    \caption{Kết quả chạy toàn bộ bộ kiểm thử (\texttt{pytest -v tests/}): 34/34 đạt}
+\end{figure}
+
+\subsection{Đánh giá hiệu năng (Benchmark M4)}
+Thực nghiệm đo trên máy Windows 11 với $n = 30$ mẫu cho thấy Local DNS Proxy (\texttt{127.0.0.1:53}) có độ trễ trung bình \textbf{49.97 ms} (p50 = 51.70 ms, p95 = 64.88 ms), nhanh hơn so với truy vấn trực tiếp \texttt{8.8.8.8} (trung bình 72.61 ms) nhờ cơ chế cache cục bộ. Tài nguyên tiêu thụ của Agent + Tray UI rất nhẹ: CPU trung bình \textbf{6.85\%} (p50 = 3.10\%) và RAM trung bình \textbf{145.63 MB}.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\textwidth]{images/exp_benchmark_m4.png}
+    \caption{Kết quả đo hiệu năng DNS Proxy và mức tiêu thụ CPU/RAM (\texttt{tests/benchmark\_m4.py})}
+\end{figure}
+
+\subsection{Phân tích gói tin DNS trên Wireshark}
+Bắt gói tin trên giao diện Loopback (\texttt{127.0.0.1}) xác nhận DNS Proxy phản hồi \texttt{No such name (NXDOMAIN)} đối với tên miền bị chặn (\texttt{facebook.com}) và ánh xạ \texttt{CNAME forcesafesearch.google.com} đối với \texttt{google.com}.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{images/exp_wireshark_dns.png}
+    \caption{Gói tin DNS thực tế bắt bằng Wireshark: chặn \texttt{facebook.com} và ép SafeSearch cho \texttt{google.com}}
+\end{figure}
+
+\section{Kết luận và hướng phát triển}
+Đồ án đã hoàn thành đầy đủ các mục tiêu đề ra: hệ thống hoạt động ổn định qua mạng LAN/Internet (Tailscale), đảm bảo an toàn thông tin, chống gian lận thời gian hiệu quả và giữ được tính minh bạch với trẻ em. Trong tương lai, nhóm hướng tới việc đóng gói bộ cài đặt \texttt{.msi} hoàn chỉnh cho Windows và mở rộng hỗ trợ trên nền tảng Linux/macOS.
+
+\end{document}
+
