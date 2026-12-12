@@ -10,7 +10,7 @@ Windows 10/11 (x64) screen-time management, application control, and local DNS f
 ├── server/                 # FastAPI backend, Alembic migrations (SQLite WAL), Lab TLS CA generator, Seed script
 ├── dashboard/              # Mobile-responsive KidGate Dashboard & Child Activity View (Jinja2 + HTMX + Tailwind)
 ├── agent/                  # Windows Service (LocalSystem), Screen-Time Counter, SHA-256 App Control, DNS Proxy, Tray UI
-├── tests/                  # Automated pytest suite (25 unit tests + 9 integration tests)
+├── tests/                  # Automated pytest suite (27 unit tests + 9 integration tests)
 ├── docs/                   # PRIVACY.md, THREATMODEL.md (STRIDE + ASVS), AI_USAGE.md, BaoCao.docx, BaoCaoKyThuatMang.pdf
 ├── .env.example            # Environment variable template
 └── README.md               # Clean Windows 10/11 setup guide
@@ -137,7 +137,7 @@ Run **`uninstall_kidgate_service.bat`** (right-click → **Run as administrator*
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v tests/
 ```
-Includes **25 unit tests** and **9 integration tests** (34 total).
+Includes **27 unit tests** and **9 integration tests** (36 total).
 
 ---
 

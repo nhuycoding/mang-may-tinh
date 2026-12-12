@@ -1,7 +1,7 @@
 \contentsline {section}{\numberline {1}Tổng quan kiến trúc mạng và các cổng giao tiếp}{2}{}%
 \contentsline {section}{\numberline {2}M1: Sơ đồ luồng gói tin DNS và phân tích Wireshark}{3}{}%
 \contentsline {subsection}{\numberline {2.1}Đường đi đầy đủ của gói tin khi trẻ mở một trang web bị chặn}{3}{}%
-\contentsline {subsection}{\numberline {2.2}Phân tích gói tin thực tế trên Wireshark}{3}{}%
+\contentsline {subsection}{\numberline {2.2}Phân tích gói tin thực tế trên Wireshark}{4}{}%
 \contentsline {section}{\numberline {3}M2: So sánh các phương án lọc và chặn website}{4}{}%
 \contentsline {section}{\numberline {4}M3: Phân tích các kỹ thuật vượt rào (Đường vòng)}{5}{}%
 \contentsline {section}{\numberline {5}M4: Đo lường và đánh giá hiệu năng}{5}{}%

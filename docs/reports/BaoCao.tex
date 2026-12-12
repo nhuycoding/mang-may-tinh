@@ -134,12 +134,12 @@ Hệ thống KidGate gồm 3 thành phần chính giao tiếp qua mạng:
 
 \section{Kết quả thực nghiệm và kiểm thử}
 \subsection{Kiểm thử đơn vị (Unit Tests)}
-Nhóm đã xây dựng bộ 34 bài kiểm thử tự động bằng \texttt{pytest} (25 unit tests và 9 integration tests) bao phủ các cơ chế cốt lõi: bộ đếm thời gian, chống tua giờ, khóa máy qua reboot, lọc DNS/SafeSearch/DoH, nhận diện SHA-256, mã hóa AES-GCM, HMAC-SHA256, Argon2id và 2FA TOTP. Kết quả đạt \textbf{34/34 PASSED (100\%)}.
+Nhóm đã xây dựng bộ 36 bài kiểm thử tự động bằng \texttt{pytest} (27 unit tests và 9 integration tests) bao phủ các cơ chế cốt lõi: bộ đếm thời gian, chống tua giờ, khóa máy qua reboot, lọc DNS/SafeSearch/DoH, lọc nhiễu subdomain, nhận diện SHA-256, mã hóa AES-GCM, HMAC-SHA256, Argon2id và 2FA TOTP. Kết quả đạt \textbf{36/36 PASSED (100\%)}.
 
 \begin{figure}[htbp]
     \centering
-    \includegraphics[width=0.95\textwidth]{images/exp_unit_tests_34.png}
-    \caption{Kết quả chạy toàn bộ bộ kiểm thử (\texttt{pytest -v tests/}): 34/34 đạt}
+    \includegraphics[width=0.95\textwidth]{images/exp_unit_tests_36.png}
+    \caption{Kết quả chạy toàn bộ bộ kiểm thử (\texttt{pytest -v tests/}): 36/36 đạt}
 \end{figure}
 
 \subsection{Đánh giá hiệu năng (Benchmark M4)}
