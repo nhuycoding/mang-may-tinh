@@ -89,9 +89,12 @@ INFRASTRUCTURE_NOISE_DOMAINS: frozenset[str] = frozenset({
     "taboola.com", "outbrain.com", "adnxs.com", "rubiconproject.com",
     "pubmatic.com", "openx.net", "casalemedia.com", "adsrvr.org",
     "demdex.net", "omtrdc.net", "nr-data.net", "newrelic.com",
-    "sentry.io", "datadoghq.com", "branch.io", "appsflyer.com",
-    "adjust.com", "onesignal.com", "intercom.io", "hotjar.com",
-    "mixpanel.com", "amplitude.com", "segment.io", "segment.com",
+    "sentry.io", "sentry-cdn.com", "bugsnag.com", "datadoghq.com",
+    "branch.io", "appsflyer.com", "adjust.com", "onesignal.com",
+    "intercom.io", "intercomcdn.com", "hotjar.com", "mixpanel.com",
+    "amplitude.com", "segment.io", "segment.com",
+    "qccoccocmedia.vn", "adsafeprotected.com", "gist.build",
+    "doubleverify.com", "moatads.com", "adform.net",
     # TLS / OCSP / CA / local suffixes
     "digicert.com", "sectigo.com", "comodoca.com", "globalsign.com",
     "globalsign.net", "entrust.net", "letsencrypt.org", "lencr.org",
@@ -115,6 +118,10 @@ _INFRA_SUBDOMAIN_LABELS: frozenset[str] = frozenset({
     "download", "downloads", "sync", "ping", "beacon", "collector",
     "connectivity", "ncsi", "detectportal", "time", "ntp", "api",
     "gateway", "ws", "wss", "realtime", "signalr",
+    "smartscreen", "suggest", "autocomplete", "widget", "widgets",
+    "tile", "tiles", "pixel", "favicon", "favicons", "icon", "icons",
+    "avatar", "avatars", "thumb", "thumbs", "diag", "diagnostics",
+    "crash", "reporting", "stun", "turn",
 })
 
 
