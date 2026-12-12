@@ -33,7 +33,7 @@ _INFRA_NOISE_DOMAINS: frozenset[str] = frozenset({
     "google-analytics.com", "googletagmanager.com", "googlesyndication.com",
     "googleadservices.com", "doubleclick.net", "2mdn.net", "1e100.net",
     "pki.goog", "withgoogle.com", "app-measurement.com",
-    "msftconnecttest.com", "msftncsi.com", "windowsupdate.com",
+    "msftconnecttest.com", "msftncsi.com", "windowsupdate.com", "cloud.microsoft",
     "msedge.net", "msocsp.com", "msecnd.net", "azureedge.net",
     "trafficmanager.net", "windows.net", "virtualearth.net", "clarity.ms",
     "skypeassets.com", "bing.net",

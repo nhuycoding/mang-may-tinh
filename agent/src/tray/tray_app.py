@@ -78,6 +78,7 @@ import pystray
 from PIL import Image, ImageDraw
 
 from agent.src.config import AgentConfig
+from agent.src.service.app_controller import get_foreground_process_name
 from agent.src.service.screentime import get_windows_idle_seconds, is_workstation_locked, lock_windows_workstation
 from agent.src.storage.db import AgentLocalDB
 from agent.src.storage.repository import AgentRepository
@@ -643,8 +644,15 @@ class OGKTrayApp:
                 prev_unread = self._unread_chat_count
                 prev_pending = self._pending_tasks_count
                 prev_remaining = self._remaining_text
+                if hb_counter % 5 == 0:
+                    self._ipc_post(
+                        "/ipc/tray-heartbeat",
+                        {
+                            "idle_sec": get_windows_idle_seconds(),
+                            "foreground_app": get_foreground_process_name() or "",
+                        },
+                    )
                 if hb_counter % 10 == 0:
-                    self._ipc_post("/ipc/tray-heartbeat", {"idle_sec": get_windows_idle_seconds()})
                     try:
                         tasks_data = self._ipc_get("/ipc/tasks")
                         tasks_list = tasks_data.get("tasks", [])

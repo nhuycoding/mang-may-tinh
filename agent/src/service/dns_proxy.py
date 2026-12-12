@@ -67,7 +67,7 @@ INFRASTRUCTURE_NOISE_DOMAINS: frozenset[str] = frozenset({
     "googleadservices.com", "doubleclick.net", "2mdn.net", "1e100.net",
     "pki.goog", "withgoogle.com", "app-measurement.com",
     # Microsoft / Windows / Edge telemetry & CDN
-    "msftconnecttest.com", "msftncsi.com", "windowsupdate.com",
+    "msftconnecttest.com", "msftncsi.com", "windowsupdate.com", "cloud.microsoft",
     "msedge.net", "msocsp.com", "msecnd.net", "azureedge.net",
     "trafficmanager.net", "windows.net", "virtualearth.net", "clarity.ms",
     "skypeassets.com", "bing.net",
@@ -101,6 +101,23 @@ INFRASTRUCTURE_NOISE_DOMAINS: frozenset[str] = frozenset({
 })
 
 
+# Subdomain labels that indicate background telemetry, CDN, API, update, or OS traffic
+# rather than a direct top-level website visit by the child.
+_INFRA_SUBDOMAIN_LABELS: frozenset[str] = frozenset({
+    "cdn", "cdn1", "cdn2", "cdn3", "static", "assets", "asset", "media",
+    "img", "images", "fonts", "telemetry", "metrics", "metric", "analytics",
+    "ads", "ad", "adservice", "track", "tracking", "log", "logs", "logging",
+    "stat", "stats", "data", "events", "event", "watson", "settings-win",
+    "update", "updates", "autoupdate", "ota", "gfe", "ocsp", "crl", "pki",
+    "push", "config", "cfg", "clientservices", "clients1", "clients2",
+    "clients3", "clients4", "clients5", "clients6", "safebrowsing", "sb",
+    "edge", "ecs", "self", "pipe", "nexus", "mobile", "browser", "dl",
+    "download", "downloads", "sync", "ping", "beacon", "collector",
+    "connectivity", "ncsi", "detectportal", "time", "ntp", "api",
+    "gateway", "ws", "wss", "realtime", "signalr",
+})
+
+
 def is_infrastructure_noise_domain(sld: str) -> bool:
     """Return True if `sld` is a background CDN/telemetry/OCSP/local domain."""
     host = sld.strip().lower().rstrip(".")
@@ -110,6 +127,27 @@ def is_infrastructure_noise_domain(sld: str) -> bool:
         return True
     tld = host.rsplit(".", 1)[-1]
     return tld in ("arpa", "local", "localhost", "localdomain", "lan", "home", "internal")
+
+
+def is_infrastructure_noise_qname(qname: str) -> bool:
+    """Return True if the full queried `qname` is OS/driver telemetry or CDN noise.
+
+    Inspects subdomain labels BEFORE SLD truncation so `cdn.tailwindcss.com`,
+    `settings-win.data.microsoft.com`, or `gfe.nvidia.com` are suppressed while
+    direct user visits to `tailwindcss.com` or `www.microsoft.com` are preserved.
+    """
+    host = qname.strip().lower().rstrip(".")
+    if not host or "." not in host:
+        return True
+    sld = extract_sld(host)
+    if is_infrastructure_noise_domain(sld):
+        return True
+    if len(host) > len(sld) + 1 and host.endswith("." + sld):
+        sub = host[: -(len(sld) + 1)]
+        labels = [lbl for lbl in sub.split(".") if lbl]
+        if any(lbl in _INFRA_SUBDOMAIN_LABELS for lbl in labels):
+            return True
+    return False
 
 
 def extract_sld(qname: str) -> str:
@@ -284,8 +322,9 @@ class OGKDNSResolver(BaseResolver):
                 pass
             return reply
 
-        # 4. Allowed query -> log SLD only and forward upstream
-        self._emit_event("domain_query", sld, "")
+        # 4. Allowed query -> log SLD only for primary A queries that are not background noise
+        if qtype == QTYPE.A and not is_infrastructure_noise_qname(qname):
+            self._emit_event("domain_query", sld, "")
         try:
             return self._forward_upstream(request)
         except Exception as exc:

@@ -107,6 +107,8 @@ class AgentCore:
         self._last_tray_heartbeat_mono: float = time.monotonic()
         self._session1_idle_sec: float | None = None
         self._session1_idle_mono: float = 0.0
+        self._session1_fg_app: str | None = None
+        self._session1_fg_mono: float = 0.0
         self._tray_failed_reason: str | None = None
         self._self_terminated: bool = False
 
@@ -129,13 +131,15 @@ class AgentCore:
         if event_type == "domain_query":
             if is_infrastructure_noise_domain(sld):
                 return
+            if not self._is_browser_foreground():
+                return
             with self._domain_dedup_lock:
                 last_seen = self._recent_domain_queries.get(sld)
-                if last_seen is not None and (now_mono - last_seen) < 30.0:
+                if last_seen is not None and (now_mono - last_seen) < 60.0:
                     return
                 self._recent_domain_queries[sld] = now_mono
                 if len(self._recent_domain_queries) > 500:
-                    cutoff = now_mono - 30.0
+                    cutoff = now_mono - 60.0
                     self._recent_domain_queries = {
                         k: v for k, v in self._recent_domain_queries.items() if v >= cutoff
                     }
@@ -358,16 +362,43 @@ class AgentCore:
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
 
+    _BROWSER_PROCESS_NAMES: frozenset[str] = frozenset({
+        "chrome.exe", "msedge.exe", "browser.exe", "firefox.exe",
+        "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe",
+        "arc.exe", "chromium.exe", "coccoc.exe",
+    })
+
+    def _is_browser_foreground(self) -> bool:
+        """Return True only when the user is actively using a web browser."""
+        now_mono = time.monotonic()
+        if self._session1_fg_app is not None and (now_mono - self._session1_fg_mono) < 15.0:
+            return self._session1_fg_app.strip().lower() in self._BROWSER_PROCESS_NAMES
+        active = self.app_controller._active_app
+        if active:
+            return active.strip().lower() in self._BROWSER_PROCESS_NAMES
+        try:
+            import psutil
+
+            return any(
+                (p.info.get("name") or "").strip().lower() in self._BROWSER_PROCESS_NAMES
+                for p in psutil.process_iter(["name"])
+            )
+        except Exception:
+            return True
+
     def _get_effective_idle_seconds(self) -> float:
         if self._session1_idle_sec is not None and (time.monotonic() - self._session1_idle_mono) < 30.0:
             return self._session1_idle_sec
         return get_windows_idle_seconds()
 
-    def _ipc_tray_heartbeat(self, idle_sec: float | None = None) -> None:
+    def _ipc_tray_heartbeat(self, idle_sec: float | None = None, foreground_app: str | None = None) -> None:
         self._last_tray_heartbeat_mono = time.monotonic()
         if idle_sec is not None:
             self._session1_idle_sec = max(0.0, float(idle_sec))
             self._session1_idle_mono = self._last_tray_heartbeat_mono
+        if foreground_app is not None:
+            self._session1_fg_app = str(foreground_app).strip() or ""
+            self._session1_fg_mono = self._last_tray_heartbeat_mono
 
     def _ipc_tray_failed(self, reason: str) -> None:
         """MANDATORY Anti-Abuse Rule: Tray UI reported inability to display icon -> self-terminate."""

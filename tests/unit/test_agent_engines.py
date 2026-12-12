@@ -395,3 +395,48 @@ def test_force_locked_persists_across_reboot(tmp_path: Path):
 
     repo2.set_force_locked(False)
     assert repo2.get_force_locked() is False
+
+
+def test_dns_proxy_suppresses_telemetry_subdomains_and_non_a_queries():
+    seen = []
+    resolver = OGKDNSResolver(on_event=lambda t, s, r: seen.append((t, s, r)))
+    resolver.update_policy({"safesearch_enabled": False})
+    resolver._forward_upstream = lambda req: req.reply()  # type: ignore[method-assign]
+
+    # Background telemetry/CDN subdomains MUST be filtered out before SLD truncation
+    for noisy_qname in ("cdn.tailwindcss.com", "settings-win.data.microsoft.com", "gfe.nvidia.com", "ota.nvidia.com"):
+        resolver.resolve(DNSRecord.question(noisy_qname, "A"))
+    assert seen == []
+
+    # Non-A queries (AAAA / HTTPS) must NOT inflate domain_query counts
+    resolver.resolve(DNSRecord.question("www.microsoft.com", "AAAA"))
+    assert seen == []
+
+    # Direct human-visited A queries MUST still be recorded accurately as SLD
+    for real_qname in ("tailwindcss.com", "www.microsoft.com", "www.nvidia.com"):
+        resolver.resolve(DNSRecord.question(real_qname, "A"))
+    assert [s for _, s, _ in seen] == ["tailwindcss.com", "microsoft.com", "nvidia.com"]
+
+
+def test_agent_core_foreground_browser_gate_and_60s_debounce(tmp_path: Path, monkeypatch):
+    from agent.src.config import AgentConfig
+    import agent.src.service.agent_core as agent_core_mod
+
+    monkeypatch.setenv("OGK_AGENT_DATA_DIR", str(tmp_path))
+    cfg = AgentConfig.from_env()
+    core = agent_core_mod.AgentCore(cfg, enable_dns=False, enable_tray_watchdog=False)
+    core._identity = {"device_id": "dev-1", "child_id": 1}
+
+    # Simulate non-browser app in Session 1 foreground -> background DNS queries must be dropped
+    core._ipc_tray_heartbeat(idle_sec=0.0, foreground_app="Code.exe")
+    core._on_dns_event("domain_query", "nvidia.com", "")
+    assert core.repo.get_unsynced_events() == []
+
+    # Simulate browser in foreground -> logged once, and 60s debounce prevents duplicate floods
+    core._ipc_tray_heartbeat(idle_sec=0.0, foreground_app="chrome.exe")
+    core._on_dns_event("domain_query", "roblox.com", "")
+    core._on_dns_event("domain_query", "roblox.com", "")
+    pending = core.repo.get_unsynced_events()
+    assert len(pending) == 1
+    assert pending[0]["type"] == "domain_query"
+    assert pending[0]["subject"] == "roblox.com"
