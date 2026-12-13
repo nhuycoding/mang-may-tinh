@@ -159,7 +159,7 @@ class OGKTrayApp:
                     import ctypes
 
                     icon_flag = 0x30 if level in ("warning", "error") else 0x40
-                    flags = icon_flag | 0x40000 | 0x10000  # MB_TOPMOST | MB_SETFOREGROUND
+                    flags = icon_flag | 0x40000 | 0x10000 | 0x1000  # MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL
                     ctypes.windll.user32.MessageBoxW(0, str(message), f"KidGate — {title}", flags)
                 else:
                     root = tk.Tk()
