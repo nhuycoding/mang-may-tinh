@@ -176,7 +176,9 @@ class AgentCore:
         if self.dns_proxy is not None:
             self.dns_proxy.update_policy(payload_copy, parent_paused=paused)
         if self.enable_dns:
-            if paused:
+            if paused or self.dns_proxy is not None:
+                # Let Local DNS Proxy (127.0.0.1:53) handle blocking so it can emit
+                # `blocked_domain` events and display the Tray UI blocking reason popup.
                 clear_windows_hosts_blocklist()
             else:
                 blocked_all = set(payload_copy.get("blocked_domains", [])) | set(
@@ -674,11 +676,14 @@ class AgentCore:
                         if self.dns_proxy is not None:
                             self.dns_proxy.set_parent_paused(False)
                         if self.enable_dns:
-                            blocked_all = set(payload.get("blocked_domains", [])) | set(
-                                payload.get("category_blocked_domains", [])
-                            )
-                            allowed_all = set(payload.get("allowed_domains", []))
-                            sync_windows_hosts_blocklist(blocked_all, allowed_all)
+                            if self.dns_proxy is not None:
+                                clear_windows_hosts_blocklist()
+                            else:
+                                blocked_all = set(payload.get("blocked_domains", [])) | set(
+                                    payload.get("category_blocked_domains", [])
+                                )
+                                allowed_all = set(payload.get("allowed_domains", []))
+                                sync_windows_hosts_blocklist(blocked_all, allowed_all)
                         self.push_notification(
                             "Parent Pause Ended",
                             "Family safety controls have resumed.",
