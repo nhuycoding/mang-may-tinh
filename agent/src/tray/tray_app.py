@@ -155,14 +155,21 @@ class OGKTrayApp:
 
         def _run() -> None:
             try:
-                root = tk.Tk()
-                root.withdraw()
-                root.attributes("-topmost", True)
-                if level in ("warning", "error"):
-                    messagebox.showwarning(f"KidGate — {title}", message, parent=root)
+                if sys.platform == "win32":
+                    import ctypes
+
+                    icon_flag = 0x30 if level in ("warning", "error") else 0x40
+                    flags = icon_flag | 0x40000 | 0x10000  # MB_TOPMOST | MB_SETFOREGROUND
+                    ctypes.windll.user32.MessageBoxW(0, str(message), f"KidGate — {title}", flags)
                 else:
-                    messagebox.showinfo(f"KidGate — {title}", message, parent=root)
-                root.destroy()
+                    root = tk.Tk()
+                    root.withdraw()
+                    root.attributes("-topmost", True)
+                    if level in ("warning", "error"):
+                        messagebox.showwarning(f"KidGate — {title}", message, parent=root)
+                    else:
+                        messagebox.showinfo(f"KidGate — {title}", message, parent=root)
+                    root.destroy()
             finally:
                 with self._popup_lock:
                     self._active_popups.discard(key)
