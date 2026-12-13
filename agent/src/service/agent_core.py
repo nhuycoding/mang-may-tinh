@@ -146,14 +146,16 @@ class AgentCore:
         elif event_type == "blocked_domain":
             with self._domain_dedup_lock:
                 last_blocked = self._recent_blocked_domains.get(sld)
-                if last_blocked is not None and (now_mono - last_blocked) < 30.0:
+                if last_blocked is not None and (now_mono - last_blocked) < 8.0:
                     return
                 self._recent_blocked_domains[sld] = now_mono
                 if len(self._recent_blocked_domains) > 500:
-                    cutoff = now_mono - 30.0
+                    cutoff = now_mono - 8.0
                     self._recent_blocked_domains = {
                         k: v for k, v in self._recent_blocked_domains.items() if v >= cutoff
                     }
+            # Queue popup BEFORE SQLite write so Tray UI displays it immediately with zero DB wait
+            self.push_notification("Website Blocked", reason or f"{sld} is blocked by family policy.", "warning")
         self.repo.enqueue_event(
             device_id=self._identity["device_id"],
             child_id=self._identity["child_id"],
@@ -162,8 +164,6 @@ class AgentCore:
             duration_sec=0,
             policy_id=self._policy_id,
         )
-        if event_type == "blocked_domain":
-            self.push_notification("Website Blocked", reason or f"{sld} is blocked by family policy.", "warning")
 
     def _apply_policy_record(self, cached: dict[str, Any]) -> None:
         with self._policy_lock:

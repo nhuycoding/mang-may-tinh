@@ -651,7 +651,7 @@ class OGKTrayApp:
                 prev_unread = self._unread_chat_count
                 prev_pending = self._pending_tasks_count
                 prev_remaining = self._remaining_text
-                if hb_counter % 5 == 0:
+                if hb_counter % 10 == 0:
                     self._ipc_post(
                         "/ipc/tray-heartbeat",
                         {
@@ -659,7 +659,7 @@ class OGKTrayApp:
                             "foreground_app": get_foreground_process_name() or "",
                         },
                     )
-                if hb_counter % 10 == 0:
+                if hb_counter % 20 == 0:
                     try:
                         tasks_data = self._ipc_get("/ipc/tasks")
                         tasks_list = tasks_data.get("tasks", [])
@@ -717,7 +717,7 @@ class OGKTrayApp:
                     )
             except Exception as exc:
                 logger.debug("Tray IPC poll failed: %s", exc)
-            self._stop_event.wait(timeout=1.0)
+            self._stop_event.wait(timeout=0.5)
 
     def run(self) -> None:
         """Start visible System Tray icon. On failure, notify Service to self-terminate."""
