@@ -362,6 +362,8 @@ class LocalDNSProxyServer:
         )
         self._udp_server: DNSServer | None = None
         self._tcp_server: DNSServer | None = None
+        self._udp6_server: DNSServer | None = None
+        self._tcp6_server: DNSServer | None = None
 
     def update_policy(self, policy_payload: dict[str, Any], *, parent_paused: bool = False) -> None:
         self.resolver.update_policy(policy_payload, parent_paused=parent_paused)
@@ -388,12 +390,37 @@ class LocalDNSProxyServer:
         except OSError as exc:
             logger.warning("Could not bind TCP DNS on %s:%d (UDP active): %s", self.bind_host, self.bind_port, exc)
             self._tcp_server = None
+
+        # Also bind IPv6 loopback (::1) so Windows networks with IPv6 DNS cannot bypass filtering
+        if self.bind_host == "127.0.0.1":
+            try:
+                self._udp6_server = DNSServer(
+                    self.resolver,
+                    port=self.bind_port,
+                    address="::1",
+                    tcp=False,
+                )
+                self._udp6_server.start_thread()
+                try:
+                    self._tcp6_server = DNSServer(
+                        self.resolver,
+                        port=self.bind_port,
+                        address="::1",
+                        tcp=True,
+                    )
+                    self._tcp6_server.start_thread()
+                except OSError:
+                    self._tcp6_server = None
+                logger.info("Local DNS Proxy IPv6 loopback bound on [::1]:%d", self.bind_port)
+            except OSError as exc:
+                logger.debug("Could not bind IPv6 DNS on [::1]:%d: %s", self.bind_port, exc)
+                self._udp6_server = None
+
         logger.info("Local DNS Proxy started (UDP+TCP) on %s:%d", self.bind_host, self.bind_port)
 
     def stop(self) -> None:
-        if self._udp_server is not None:
-            self._udp_server.stop()
-            self._udp_server = None
-        if self._tcp_server is not None:
-            self._tcp_server.stop()
-            self._tcp_server = None
+        for attr in ("_udp_server", "_tcp_server", "_udp6_server", "_tcp6_server"):
+            srv = getattr(self, attr, None)
+            if srv is not None:
+                srv.stop()
+                setattr(self, attr, None)

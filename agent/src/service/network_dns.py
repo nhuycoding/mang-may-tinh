@@ -92,6 +92,8 @@ def configure_system_dns(backup_file: Path, dns_ip: str = "127.0.0.1") -> list[d
             continue
         ps_set = f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('{dns_ip}')"
         r = _run_ps(ps_set)
+        if dns_ip == "127.0.0.1":
+            _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('::1')")
         if r.returncode == 0:
             configured.append(ad)
             logger.info("Configured DNS=%s on adapter '%s' (ifIndex=%s)", dns_ip, name, idx)
@@ -123,7 +125,8 @@ def verify_and_enforce_system_dns(backup_file: Path, expected_dns: str = "127.0.
         "$out = @(); "
         "foreach ($a in $adapters) { "
         "  $cur = (Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses; "
-        "  $out += [PSCustomObject]@{ ifIndex = $a.ifIndex; Name = $a.Name; CurrentDNS = @($cur) } "
+        "  $cur6 = (Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv6 -ErrorAction SilentlyContinue).ServerAddresses; "
+        "  $out += [PSCustomObject]@{ ifIndex = $a.ifIndex; Name = $a.Name; CurrentDNS = @($cur); CurrentDNS6 = @($cur6) } "
         "}; "
         "$out | ConvertTo-Json -Compress"
     )
@@ -143,9 +146,12 @@ def verify_and_enforce_system_dns(backup_file: Path, expected_dns: str = "127.0.
         idx = ad.get("ifIndex")
         name = str(ad.get("Name") or "")
         cur = [str(x).strip() for x in (ad.get("CurrentDNS") or []) if str(x).strip()]
+        cur6 = [str(x).strip() for x in (ad.get("CurrentDNS6") or []) if str(x).strip()]
         if idx is None:
             continue
-        if cur == [expected_dns]:
+        v4_ok = cur == [expected_dns]
+        v6_ok = (expected_dns != "127.0.0.1") or (not cur6) or (cur6 == ["::1"])
+        if v4_ok and v6_ok:
             continue
 
         # Save original DNS once if backup doesn't exist yet (avoid saving 127.0.0.1)
@@ -160,13 +166,22 @@ def verify_and_enforce_system_dns(backup_file: Path, expected_dns: str = "127.0.
             except Exception:
                 pass
 
-        r = _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('{expected_dns}')")
-        if r.returncode == 0:
+        changed = False
+        if not v4_ok:
+            r = _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('{expected_dns}')")
+            if r.returncode == 0:
+                changed = True
+        if not v6_ok:
+            r6 = _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('::1')")
+            if r6.returncode == 0:
+                changed = True
+        if changed:
             reverted.append(name or str(idx))
             logger.warning(
-                "Manual DNS change detected on '%s' (was %s) -> reverted to %s.",
+                "Manual DNS change detected on '%s' (was v4=%s, v6=%s) -> enforced %s / ::1.",
                 name,
                 cur or ["DHCP"],
+                cur6 or ["DHCP"],
                 expected_dns,
             )
 
@@ -193,11 +208,10 @@ def restore_system_dns(backup_file: Path) -> None:
             orig = [s for s in (ad.get("OriginalDNS") or []) if s and s != "127.0.0.1"]
             if idx is None:
                 continue
+            _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ResetServerAddresses")
             if orig:
                 addr_list = ",".join(f"'{s}'" for s in orig)
                 _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ({addr_list})")
-            else:
-                _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ResetServerAddresses")
         try:
             backup_file.unlink(missing_ok=True)
         except Exception:
