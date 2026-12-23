@@ -308,9 +308,21 @@ function renderLiveTimer() {
 async function syncFromServer() {
   try {
     const data = await apiFetch(`/reports/today/${CHILD_ID}`);
-    liveState.usedSec = Number(data.used_seconds || 0);
-    liveState.quotaSec = Number(data.quota_seconds || 0);
-    liveState.remainingSec = Number(data.remaining_seconds || 0);
+    const srvUsed = Number(data.used_seconds || 0);
+    const srvQuota = Number(data.quota_seconds || 0);
+    const srvRem = Number(data.remaining_seconds || 0);
+    const quotaChanged = srvQuota !== liveState.quotaSec;
+
+    // Sync immediately when quota changes, server advances, or clock drifted > 65s (e.g. idle pause).
+    // Avoid jumping backwards during the 60s gap between Agent heartbeats.
+    if (quotaChanged || srvUsed >= liveState.usedSec || Math.abs(liveState.usedSec - srvUsed) > 65) {
+      liveState.usedSec = srvUsed;
+      liveState.quotaSec = srvQuota;
+      liveState.remainingSec = srvRem;
+    } else {
+      liveState.quotaSec = srvQuota;
+      liveState.remainingSec = Math.max(0, liveState.quotaSec - liveState.usedSec);
+    }
     liveState.isLocked = Boolean(data.is_locked);
     liveState.online = Boolean(data.online);
     renderLiveTimer();
@@ -321,7 +333,7 @@ async function syncFromServer() {
 
 renderLiveTimer();
 setInterval(() => {
-  if (liveState.online && !liveState.isLocked && liveState.remainingSec > 0) {
+  if (!liveState.isLocked && liveState.remainingSec > 0) {
     liveState.usedSec += 1;
     liveState.remainingSec = Math.max(0, liveState.quotaSec - liveState.usedSec);
     renderLiveTimer();
