@@ -1031,22 +1031,22 @@ function renderAppRules() {
   }
   list.innerHTML = APP_RULES.map((r, idx) => `
     <div class="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 items-center">
-      <input value="${r.name || ''}" onchange="APP_RULES[${idx}].name=this.value" placeholder="notepad.exe"
+      <input value="${r.name || ''}" oninput="APP_RULES[${idx}].name=this.value; markPolicyDirty(true);" placeholder="notepad.exe"
              class="md:col-span-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs" />
       <div class="md:col-span-4 flex items-center gap-1.5 min-w-0">
-        <input value="${r.sha256 || ''}" onchange="APP_RULES[${idx}].sha256=this.value" placeholder="${tr('pol_rule_sha_ph')}"
+        <input value="${r.sha256 || ''}" oninput="APP_RULES[${idx}].sha256=this.value; markPolicyDirty(true);" placeholder="${tr('pol_rule_sha_ph')}"
                class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs font-mono" />
         <label class="shrink-0 cursor-pointer px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200 dark:border-indigo-700 whitespace-nowrap">
           ${tr('pol_pick_exe')}
           <input type="file" accept=".exe,.bat,.cmd,.msi" class="hidden" onchange="computeExeSha256(${idx}, this)" />
         </label>
       </div>
-      <select onchange="APP_RULES[${idx}].action=this.value"
+      <select onchange="APP_RULES[${idx}].action=this.value; markPolicyDirty(true);"
               class="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs">
         <option value="block" ${r.action === 'block' ? 'selected' : ''}>${tr('pol_rule_block')}</option>
         <option value="allow" ${r.action === 'allow' ? 'selected' : ''}>${tr('pol_rule_allow')}</option>
       </select>
-      <input value="${r.reason || ''}" onchange="APP_RULES[${idx}].reason=this.value" placeholder="${tr('pol_rule_reason_ph')}"
+      <input value="${r.reason || ''}" oninput="APP_RULES[${idx}].reason=this.value; markPolicyDirty(true);" placeholder="${tr('pol_rule_reason_ph')}"
              class="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs" />
       <button type="button" onclick="APP_RULES.splice(${idx}, 1); renderAppRules(); markPolicyDirty(true);"
               class="md:col-span-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">${tr('pol_rule_remove')}</button>
@@ -1151,7 +1151,7 @@ if (policyForm) {
       .map(cb => cb.value);
     const blockedDomains = document.getElementById("blocked_domains").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     const allowedDomains = document.getElementById("allowed_domains").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const cleanRules = APP_RULES.filter(r => r.name && r.name.trim());
+    const cleanRules = APP_RULES.filter(r => (r.name && r.name.trim()) || (r.sha256 && r.sha256.trim()));
 
     const payload = {
       weekday_quota_sec: parseInt(document.getElementById("weekday_quota_min").value, 10) * 60,
