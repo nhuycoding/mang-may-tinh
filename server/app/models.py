@@ -438,3 +438,112 @@ class AuditLog(Base):
     old_value_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     new_value_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+class AppMetadata(Base):
+    """Cached Windows PE FileDescription / friendly display names per executable."""
+
+    __tablename__ = "app_metadata"
+
+    process_name: Mapped[str] = mapped_column(String(120), primary_key=True)
+    friendly_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class PolicyExtras(Base):
+    """Additional policy controls (20-20-20 eye break, 2-hour parent pause) stored separately for zero-migration compatibility."""
+
+    __tablename__ = "policy_extras"
+
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), primary_key=True
+    )
+    eye_break_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    parent_pause_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AppGroupBudget(Base):
+    """F1 (NEN CO): Per-application-group daily budget (e.g. Study=unlimited, Games=45m)."""
+
+    __tablename__ = "app_group_budgets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    group_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    apps_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    daily_limit_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # 0 = unlimited
+
+
+class RewardTask(Base):
+    """F1 (CO THI TOT): Parent-assigned reward task granting bonus screen-time on completion."""
+
+    __tablename__ = "reward_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    parent_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    reward_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserTotp(Base):
+    """F5 (DIEM CONG): Optional TOTP Two-Factor Authentication secret per user."""
+
+    __tablename__ = "user_totp"
+
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class FamilyMessage(Base):
+    """Two-way family chat messages between Parent (Web) and Child (Tray UI / Child Web)."""
+
+    __tablename__ = "family_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    parent_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    sender_role: Mapped[str] = mapped_column(String(16), nullable=False)  # "parent" | "child"
+    sender_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    content: Mapped[str] = mapped_column(String(1000), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True, nullable=False
+    )
+
+
+class DeviceSnapshot(Base):
+    """Transparent parent-requested screen snapshot from the child's active desktop."""
+
+    __tablename__ = "device_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    parent_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    child_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    device_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("devices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    image_b64: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

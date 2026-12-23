@@ -83,6 +83,13 @@ CREATE TABLE IF NOT EXISTS daily_usage (
     tamper_detected_count INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS app_group_usage (
+    usage_date TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    used_sec INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (usage_date, group_name)
+);
+
 CREATE TABLE IF NOT EXISTS audit_log_cache (
     id INTEGER PRIMARY KEY,
     actor_email TEXT NOT NULL,
@@ -96,6 +103,11 @@ CREATE TABLE IF NOT EXISTS audit_log_cache (
 );
 
 CREATE INDEX IF NOT EXISTS ix_audit_log_cache_ts ON audit_log_cache (timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS agent_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 

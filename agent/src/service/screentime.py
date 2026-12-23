@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+VN_TZ = timezone(timedelta(hours=7))
+
 
 class _LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
@@ -164,6 +166,8 @@ class TickResult:
     clock_tamper_detected: bool = False
     clock_tamper_reason: str = ""
     offline_policy_expired: bool = False
+    eye_break_due: bool = False
+    is_parent_paused: bool = False
 
 
 class ScreenTimeEngine:
@@ -180,15 +184,17 @@ class ScreenTimeEngine:
         wall_time_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         idle_sec_fn: Callable[[], float] = get_windows_idle_seconds,
         locked_fn: Callable[[], bool] = is_workstation_locked,
+        eye_break_interval_sec: int = 1200,
     ) -> None:
         self._monotonic = monotonic_fn
         self._wall_time = wall_time_fn
         self._idle_sec = idle_sec_fn
         self._is_locked = locked_fn
+        self.eye_break_interval_sec = max(10, int(eye_break_interval_sec))
 
         self.used_sec: float = 0.0
         self.bonus_sec: int = 0
-        self.usage_date: str = self._wall_time().strftime("%Y-%m-%d")
+        self.usage_date: str = self._wall_time().astimezone(VN_TZ).strftime("%Y-%m-%d")
 
         self._last_mono: float = self._monotonic()
         self._last_wall: datetime = self._wall_time()
@@ -200,15 +206,31 @@ class ScreenTimeEngine:
         self.tamper_detected_count: int = 0
         self._warned_thresholds: set[int] = set()  # {600, 300, 60}
         self._grace_started_mono: float | None = None
+        self._eye_break_active_sec: float = 0.0
         self.force_locked: bool = False
         self.is_locked: bool = False
         self.is_idle: bool = False
+        self.is_paused: bool = False
         self.last_lock_reason: str = ""
+        self.group_used_sec: dict[str, float] = {}
 
-    def load_persisted_state(self, used_sec: int, bonus_sec: int, usage_date: str) -> None:
+    def load_persisted_state(
+        self,
+        used_sec: int,
+        bonus_sec: int,
+        usage_date: str,
+        group_used_sec: dict[str, int] | None = None,
+        force_locked: bool = False,
+    ) -> None:
         self.used_sec = float(max(0, used_sec))
         self.bonus_sec = max(0, bonus_sec)
         self.usage_date = usage_date
+        if group_used_sec:
+            self.group_used_sec = {k: float(max(0, v)) for k, v in group_used_sec.items()}
+        self.force_locked = bool(force_locked)
+        if self.force_locked:
+            self.is_locked = True
+            self.last_lock_reason = "Locked remotely by parent."
         self._last_mono = self._monotonic()
         self._last_wall = self._wall_time()
 
@@ -235,6 +257,13 @@ class ScreenTimeEngine:
             return self._anchor_server_time + timedelta(seconds=elapsed)
         return self._wall_time()
 
+    def trusted_local_now(self) -> datetime:
+        """Return current trusted Vietnam time (UTC+7)."""
+        dt = self.trusted_now()
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(VN_TZ)
+
     def add_bonus_minutes(self, minutes: int) -> None:
         """Apply `add_15_mins` (or custom) override from parent."""
         self.bonus_sec += max(0, minutes) * 60
@@ -243,8 +272,26 @@ class ScreenTimeEngine:
         # Re-arm warnings below the new remaining threshold
         self._warned_thresholds.clear()
 
+    def is_parent_paused(self, policy_payload: dict[str, Any]) -> bool:
+        """Return True if Parent Pause (2h temporary control suspension) is currently active."""
+        raw = policy_payload.get("parent_pause_until")
+        if not raw:
+            return False
+        try:
+            until_dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+            now_utc = self.trusted_now()
+            if now_utc.tzinfo is None:
+                now_utc = now_utc.replace(tzinfo=timezone.utc)
+            return now_utc < until_dt
+        except Exception:
+            return False
+
     def is_schedule_allowed(self, policy_payload: dict[str, Any], dt: datetime) -> bool:
-        """Evaluate 7x48 weekly schedule matrix (Mon=0..Sun=6, 48 30-min slots)."""
+        """Evaluate 7x48 weekly schedule matrix (Mon=0..Sun=6, 48 30-min slots in Vietnam time)."""
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(VN_TZ)
         matrix = policy_payload.get("weekly_schedule")
         if not matrix or len(matrix) != 7:
             return True
@@ -300,16 +347,21 @@ class ScreenTimeEngine:
             tamper_reason = f"OS clock jump detected (wall_delta={int(delta_wall)}s vs mono_delta={int(delta_mono)}s)"
             self.tamper_detected_count += 1
 
-        trusted_dt = self.trusted_now()
+        trusted_dt = self.trusted_local_now()
         trusted_date = trusted_dt.strftime("%Y-%m-%d")
         # Only reset daily quota when the TRUSTED clock advances to a strictly newer date (never on rollback!)
         if trusted_date > self.usage_date:
             self.usage_date = trusted_date
             self.used_sec = 0.0
             self.bonus_sec = 0
+            self.group_used_sec.clear()
             self._warned_thresholds.clear()
             self._grace_started_mono = None
             self.force_locked = False
+
+        # Check Parent Pause (2h temporary suspension of all controls)
+        paused = self.is_parent_paused(policy_payload)
+        self.is_paused = paused
 
         # Check offline policy expiration
         expired, expiry_mode = self.check_offline_expiry(policy_payload, last_verified_server_time_iso)
@@ -325,14 +377,45 @@ class ScreenTimeEngine:
         idle_timeout = int(policy_payload.get("idle_timeout_sec", 300))
         grace_period = int(policy_payload.get("grace_period_sec", 60))
 
-        # Active usage counting: pause when locked or idle > idle_timeout_sec (5 mins default)
+        # Active usage counting: pause when locked, parent-paused, or idle > idle_timeout_sec
         idle_sec = self._idle_sec()
         locked = self._is_locked()
         is_idle = idle_sec > idle_timeout
         self.is_idle = is_idle
+
+        if paused:
+            self.is_locked = False
+            self.force_locked = False
+            self.last_lock_reason = ""
+            self._grace_started_mono = None
+            self._eye_break_active_sec = 0.0
+            used_int = int(self.used_sec)
+            remaining = max(0, effective_quota - used_int)
+            return TickResult(
+                used_sec=used_int,
+                effective_quota_sec=effective_quota,
+                remaining_sec=remaining,
+                is_locked=False,
+                is_idle=is_idle,
+                clock_tamper_detected=tamper_detected,
+                clock_tamper_reason=tamper_reason,
+                offline_policy_expired=expired,
+                is_parent_paused=True,
+            )
+
         self.is_locked = locked or self.force_locked
+        eye_break_due = False
         if not locked and not self.force_locked and not is_idle:
             self.used_sec += delta_mono
+            if bool(policy_payload.get("eye_break_enabled", True)):
+                self._eye_break_active_sec += delta_mono
+                if self._eye_break_active_sec >= self.eye_break_interval_sec:
+                    self._eye_break_active_sec = 0.0
+                    eye_break_due = True
+            else:
+                self._eye_break_active_sec = 0.0
+        else:
+            self._eye_break_active_sec = 0.0
 
         used_int = int(self.used_sec)
         remaining = max(0, effective_quota - used_int)
@@ -345,12 +428,14 @@ class ScreenTimeEngine:
             clock_tamper_detected=tamper_detected,
             clock_tamper_reason=tamper_reason,
             offline_policy_expired=expired,
+            eye_break_due=eye_break_due,
         )
 
         # Explicit offline expiry behavior
         if expired:
             if expiry_mode == "fail_open":
                 return result
+
             result.should_lock = True
             result.is_locked = True
             result.lock_reason = (
@@ -359,6 +444,7 @@ class ScreenTimeEngine:
             self.is_locked = True
             self.last_lock_reason = result.lock_reason
             return result
+
 
         # Force-locked by remote `lock_now` command
         if self.force_locked:
@@ -369,6 +455,7 @@ class ScreenTimeEngine:
             self.last_lock_reason = result.lock_reason
             return result
 
+
         # 7x48 Schedule check (lock within 5 seconds outside allowed hours)
         if not self.is_schedule_allowed(policy_payload, trusted_dt):
             result.should_lock = True
@@ -377,6 +464,7 @@ class ScreenTimeEngine:
             self.is_locked = True
             self.last_lock_reason = result.lock_reason
             return result
+
 
         # Warnings at 10, 5, and 1 minute remaining
         for threshold_sec, label in ((600, "10 minutes"), (300, "5 minutes"), (60, "1 minute")):
@@ -402,3 +490,43 @@ class ScreenTimeEngine:
             self.last_lock_reason = ""
 
         return result
+
+
+    def tick_app_groups(
+        self,
+        policy_payload: dict[str, Any],
+        active_app: str | None,
+        delta_sec: float,
+        active_sha256: str = "",
+        running_groups: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """F1 (NEN CO): Advance independent per-group counters (matching name OR SHA-256) and return block rules."""
+        groups = policy_payload.get("app_group_budgets") or []
+        if not groups or self.is_paused or self.is_locked or self.is_idle:
+            return []
+
+        active_lower = active_app.strip().lower() if active_app else ""
+        sha_lower = active_sha256.strip().lower() if active_sha256 else ""
+        exhausted_rules: list[dict[str, Any]] = []
+        for grp in groups:
+            gname = str(grp.get("name") or "").strip()
+            apps = [str(a).strip().lower() for a in (grp.get("apps") or []) if str(a).strip()]
+            hashes = [str(h).strip().lower() for h in (grp.get("app_hashes") or []) if str(h).strip()]
+            limit_sec = int(grp.get("daily_limit_sec", 0))
+            if not gname or (not apps and not hashes):
+                continue
+            matched = (
+                (running_groups is not None and gname in running_groups)
+                or (active_lower and active_lower in apps)
+                or (sha_lower and sha_lower in hashes)
+            )
+            if matched:
+                self.group_used_sec[gname] = self.group_used_sec.get(gname, 0.0) + max(0.0, delta_sec)
+            if limit_sec > 0 and self.group_used_sec.get(gname, 0.0) >= limit_sec:
+                limit_min = round(limit_sec / 60)
+                reason = f"Group '{gname}' daily budget ({limit_min}m) reached."
+                for app_exe in apps:
+                    exhausted_rules.append({"name": app_exe, "sha256": "", "action": "block", "reason": reason})
+                for h_val in hashes:
+                    exhausted_rules.append({"name": "", "sha256": h_val, "action": "block", "reason": reason})
+        return exhausted_rules

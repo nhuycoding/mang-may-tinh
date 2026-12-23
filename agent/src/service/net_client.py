@@ -60,6 +60,34 @@ def verify_server_cert_pin(server_url: str, expected_sha256: str, timeout: float
     return actual_fp
 
 
+def verify_public_ca_and_get_pin(server_url: str, timeout: float = 5.0) -> str:
+    """Verify a public HTTPS server against system trusted CAs and return its leaf SHA-256 pin.
+
+    Used when enrolling via public HTTPS tunnels/domains (e.g., trycloudflare.com, ngrok)
+    whose edge TLS certificate is issued by a trusted public CA rather than the local self-signed cert.
+    """
+    parsed = urlparse(server_url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise CertificatePinningError("AUTO pin mode requires a valid public https:// URL.")
+
+    host = parsed.hostname
+    port = parsed.port or 443
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as tls_sock:
+                der_cert = tls_sock.getpeercert(binary_form=True)
+                if not der_cert:
+                    raise CertificatePinningError("Server presented no TLS certificate.")
+                return compute_der_sha256(der_cert)
+    except ssl.SSLError as exc:
+        raise CertificatePinningError(
+            f"Public CA verification FAILED for {host}: {exc}. Use explicit SHA-256 --pin for self-signed servers."
+        ) from exc
+
+
 def verify_policy_hmac(payload_json: str, signature_hmac: str, hmac_secret: str) -> bool:
     """Verify HMAC-SHA256 signature on canonical policy payload before applying (Section 2A)."""
     expected = hmac.new(
@@ -88,12 +116,20 @@ class AgentNetClient:
 
     def _ensure_pin_verified(self) -> None:
         if self.pinned_cert_sha256 and self.server_url.startswith("https://"):
-            verify_server_cert_pin(self.server_url, self.pinned_cert_sha256, timeout=self.timeout)
+            if self.pinned_cert_sha256 == "auto":
+                verify_public_ca_and_get_pin(self.server_url, timeout=self.timeout)
+            else:
+                verify_server_cert_pin(self.server_url, self.pinned_cert_sha256, timeout=self.timeout)
             self._pin_verified = True
 
     def _build_client(self) -> httpx.Client:
         self._ensure_pin_verified()
-        verify: bool | str = self.ca_cert_path if self.ca_cert_path else (not bool(self.pinned_cert_sha256))
+        if self.ca_cert_path:
+            verify: bool | str = self.ca_cert_path
+        elif self.pinned_cert_sha256 == "auto":
+            verify = True
+        else:
+            verify = not bool(self.pinned_cert_sha256)
         return httpx.Client(base_url=self.server_url, verify=verify, timeout=self.timeout)
 
     def enroll(
@@ -145,6 +181,7 @@ class AgentNetClient:
         current_policy_version: int,
         client_time_iso: str,
         clock_tamper_detected: bool,
+        app_friendly_names: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         with self._build_client() as client:
             resp = client.post(
@@ -156,6 +193,7 @@ class AgentNetClient:
                     "current_policy_version": current_policy_version,
                     "client_time": client_time_iso,
                     "clock_tamper_detected": clock_tamper_detected,
+                    "app_friendly_names": app_friendly_names or {},
                 },
             )
             resp.raise_for_status()
@@ -212,3 +250,50 @@ class AgentNetClient:
             )
             resp.raise_for_status()
             return resp.json().get("items", [])
+
+    def fetch_reward_tasks(self, access_token: str) -> list[dict[str, Any]]:
+        with self._build_client() as client:
+            resp = client.get(
+                "/commands/agent/tasks",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    def complete_reward_task(self, access_token: str, task_id: int) -> dict[str, Any]:
+        with self._build_client() as client:
+            resp = client.post(
+                f"/commands/agent/tasks/{task_id}/complete",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    def fetch_family_chat(self, access_token: str) -> list[dict[str, Any]]:
+        with self._build_client() as client:
+            resp = client.get(
+                "/commands/agent/chat",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    def send_family_chat(self, access_token: str, content: str) -> dict[str, Any]:
+        with self._build_client() as client:
+            resp = client.post(
+                "/commands/agent/chat",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"content": content},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    def upload_snapshot(self, access_token: str, image_b64: str) -> dict[str, Any]:
+        with self._build_client() as client:
+            resp = client.post(
+                "/commands/agent/snapshot",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"image_b64": image_b64},
+            )
+            resp.raise_for_status()
+            return resp.json()

@@ -195,8 +195,17 @@ def test_dns_proxy_blocks_exact_and_subdomains_nxdomain():
 
 
 def test_dns_proxy_enforces_safesearch_google_bing_ddg():
+    from dnslib import A, RR
+
     resolver = OGKDNSResolver()
     resolver.update_policy({"safesearch_enabled": True})
+
+    def _fake_upstream(req: DNSRecord) -> DNSRecord:
+        rep = req.reply()
+        rep.add_answer(RR(req.q.qname, QTYPE.A, rdata=A("216.239.38.120"), ttl=300))
+        return rep
+
+    resolver._forward_upstream = _fake_upstream  # type: ignore[method-assign]
 
     for qhost, expected_target in (
         ("www.google.com", "forcesafesearch.google.com."),
@@ -204,9 +213,9 @@ def test_dns_proxy_enforces_safesearch_google_bing_ddg():
         ("duckduckgo.com", "safe.duckduckgo.com."),
     ):
         reply = resolver.resolve(DNSRecord.question(qhost, "A"))
-        assert len(reply.rr) == 1
         assert reply.rr[0].rtype == QTYPE.CNAME
         assert str(reply.rr[0].rdata) == expected_target
+        assert any(rr.rtype == QTYPE.A and str(rr.rdata) == "216.239.38.120" for rr in reply.rr)
 
 
 def test_app_controller_tracks_foreground_app_sessions():
@@ -281,3 +290,153 @@ def test_agent_dry_run_mode_uses_simulated_overlay_instead_of_lock_workstation(t
     core_prod = agent_core_mod.AgentCore(cfg_prod, enable_dns=False, enable_tray_watchdog=False)
     core_prod._trigger_workstation_lock("Locked remotely by parent.")
     assert len(real_lock_calls) == 1
+
+
+def test_dns_proxy_blocks_doh_endpoints_and_bypasses_when_parent_paused():
+    resolver = OGKDNSResolver()
+    resolver.update_policy({"blocked_domains": ["blocked-test-01.example"], "safesearch_enabled": True})
+
+    for doh_host in ("dns.google", "cloudflare-dns.com", "dns.quad9.net", "use-application-dns.net"):
+        reply = resolver.resolve(DNSRecord.question(doh_host, "A"))
+        assert reply.header.rcode == RCODE.NXDOMAIN
+
+    # When Parent Pause is active, DNS blocking and DoH blocking are suspended
+    resolver.set_parent_paused(True)
+    resolver._forward_upstream = lambda req: req.reply()  # type: ignore[method-assign]
+    r_unblocked = resolver.resolve(DNSRecord.question("blocked-test-01.example", "A"))
+    assert r_unblocked.header.rcode == RCODE.NOERROR
+
+
+def test_screentime_eye_break_20_20_20_and_parent_pause():
+    mono = [100.0]
+    wall = [datetime(2026, 11, 19, 10, 0, 0, tzinfo=timezone.utc)]
+    eng = ScreenTimeEngine(
+        monotonic_fn=lambda: mono[0],
+        wall_time_fn=lambda: wall[0],
+        idle_sec_fn=lambda: 0.0,
+        locked_fn=lambda: False,
+        eye_break_interval_sec=1200,
+    )
+    eng.anchor_server_time(wall[0])
+
+    # Active 20 minutes -> triggers 20-20-20 eye break reminder
+    pol = _base_policy(weekday_quota_sec=3600, eye_break_enabled=True)
+    mono[0] += 1200.0
+    wall[0] += timedelta(seconds=1200)
+    res_eye = eng.tick(pol)
+    assert res_eye.eye_break_due is True
+
+    # Parent Pause active for 2h -> quota does not advance and never locks even with 0 quota
+    pause_until = (wall[0] + timedelta(hours=2)).isoformat()
+    pol_paused = _base_policy(weekday_quota_sec=60, parent_pause_until=pause_until)
+    prev_used = eng.used_sec
+    mono[0] += 120.0
+    wall[0] += timedelta(seconds=120)
+    res_paused = eng.tick(pol_paused)
+    assert res_paused.is_parent_paused is True
+    assert res_paused.should_lock is False
+    assert eng.used_sec == prev_used
+
+
+def test_screentime_app_group_budgets_independent_counters():
+    eng = ScreenTimeEngine(
+        monotonic_fn=lambda: 100.0,
+        wall_time_fn=lambda: datetime(2026, 11, 19, 10, 0, 0, tzinfo=timezone.utc),
+        idle_sec_fn=lambda: 0.0,
+        locked_fn=lambda: False,
+    )
+    pol = _base_policy(
+        app_group_budgets=[
+            {"name": "Study", "apps": ["code.exe", "winword.exe"], "app_hashes": [], "daily_limit_sec": 0},
+            {"name": "Games", "apps": ["game.exe"], "app_hashes": ["a" * 64], "daily_limit_sec": 2700},
+        ]
+    )
+    # 3000s of Study -> unlimited (never blocks)
+    assert eng.tick_app_groups(pol, "code.exe", 3000.0) == []
+    assert eng.group_used_sec["Study"] == 3000.0
+    assert eng.group_used_sec.get("Games", 0.0) == 0.0
+
+    # 2700s (45m) of renamed game.exe matched by SHA-256 -> exhausts Games group ONLY
+    rules = eng.tick_app_groups(pol, "renamed_study.exe", 2700.0, active_sha256="a" * 64)
+    assert any(r["name"] == "game.exe" and r["action"] == "block" for r in rules)
+    assert any(r["sha256"] == "a" * 64 and r["action"] == "block" for r in rules)
+
+
+def test_force_locked_persists_across_reboot(tmp_path: Path):
+    from agent.src.storage.db import AgentLocalDB
+    from agent.src.storage.repository import AgentRepository
+
+    db_path = tmp_path / "ogk_agent.db"
+    db1 = AgentLocalDB(db_path)
+    repo1 = AgentRepository(db1)
+    assert repo1.get_force_locked() is False
+
+    repo1.set_force_locked(True)
+    assert repo1.get_force_locked() is True
+
+    # Simulate PC reboot / Agent process restart with a fresh DB + Repository + ScreenTimeEngine
+    db2 = AgentLocalDB(db_path)
+    repo2 = AgentRepository(db2)
+    assert repo2.get_force_locked() is True
+
+    engine = ScreenTimeEngine()
+    engine.load_persisted_state(
+        used_sec=0,
+        bonus_sec=0,
+        usage_date=engine.usage_date,
+        force_locked=repo2.get_force_locked(),
+    )
+    assert engine.force_locked is True
+    assert engine.is_locked is True
+
+    res = engine.tick({"daily_quota_minutes": 120, "schedule_grid_json": {"0": "1" * 48}}, None)
+    assert res.should_lock is True
+    assert res.is_locked is True
+
+    repo2.set_force_locked(False)
+    assert repo2.get_force_locked() is False
+
+
+def test_dns_proxy_suppresses_telemetry_subdomains_and_non_a_queries():
+    seen = []
+    resolver = OGKDNSResolver(on_event=lambda t, s, r: seen.append((t, s, r)))
+    resolver.update_policy({"safesearch_enabled": False})
+    resolver._forward_upstream = lambda req: req.reply()  # type: ignore[method-assign]
+
+    # Background telemetry/CDN subdomains MUST be filtered out before SLD truncation
+    for noisy_qname in ("cdn.tailwindcss.com", "settings-win.data.microsoft.com", "gfe.nvidia.com", "ota.nvidia.com"):
+        resolver.resolve(DNSRecord.question(noisy_qname, "A"))
+    assert seen == []
+
+    # Non-A queries (AAAA / HTTPS) must NOT inflate domain_query counts
+    resolver.resolve(DNSRecord.question("www.microsoft.com", "AAAA"))
+    assert seen == []
+
+    # Direct human-visited A queries MUST still be recorded accurately as SLD
+    for real_qname in ("tailwindcss.com", "www.microsoft.com", "www.nvidia.com"):
+        resolver.resolve(DNSRecord.question(real_qname, "A"))
+    assert [s for _, s, _ in seen] == ["tailwindcss.com", "microsoft.com", "nvidia.com"]
+
+
+def test_agent_core_foreground_browser_gate_and_60s_debounce(tmp_path: Path, monkeypatch):
+    from agent.src.config import AgentConfig
+    import agent.src.service.agent_core as agent_core_mod
+
+    monkeypatch.setenv("OGK_AGENT_DATA_DIR", str(tmp_path))
+    cfg = AgentConfig.from_env()
+    core = agent_core_mod.AgentCore(cfg, enable_dns=False, enable_tray_watchdog=False)
+    core._identity = {"device_id": "dev-1", "child_id": 1}
+
+    # Simulate non-browser app in Session 1 foreground -> background DNS queries must be dropped
+    core._ipc_tray_heartbeat(idle_sec=0.0, foreground_app="Code.exe")
+    core._on_dns_event("domain_query", "nvidia.com", "")
+    assert core.repo.get_unsynced_events() == []
+
+    # Simulate browser in foreground -> logged once, and 60s debounce prevents duplicate floods
+    core._ipc_tray_heartbeat(idle_sec=0.0, foreground_app="chrome.exe")
+    core._on_dns_event("domain_query", "roblox.com", "")
+    core._on_dns_event("domain_query", "roblox.com", "")
+    pending = core.repo.get_unsynced_events()
+    assert len(pending) == 1
+    assert pending[0]["type"] == "domain_query"
+    assert pending[0]["subject"] == "roblox.com"

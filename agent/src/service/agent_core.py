@@ -27,7 +27,7 @@ import websockets
 
 from agent.src.config import AgentConfig
 from agent.src.service.app_controller import AppController
-from agent.src.service.dns_proxy import LocalDNSProxyServer
+from agent.src.service.dns_proxy import LocalDNSProxyServer, is_infrastructure_noise_domain
 from agent.src.service.ipc_server import LocalIPCServer
 from agent.src.service.net_client import AgentNetClient, CertificatePinningError, PolicyTamperError
 from agent.src.service.network_dns import (
@@ -35,9 +35,11 @@ from agent.src.service.network_dns import (
     configure_system_dns,
     restore_system_dns,
     sync_windows_hosts_blocklist,
+    verify_and_enforce_system_dns,
 )
 from agent.src.service.screentime import (
     ScreenTimeEngine,
+    get_windows_idle_seconds,
     lock_windows_workstation,
     show_dry_run_lock_overlay,
 )
@@ -68,7 +70,10 @@ class AgentCore:
 
         self.db = AgentLocalDB(config.db_path)
         self.repo = AgentRepository(self.db)
-        self.screentime = ScreenTimeEngine()
+        self.screentime = ScreenTimeEngine(
+            eye_break_interval_sec=config.eye_break_interval_sec,
+            idle_sec_fn=self._get_effective_idle_seconds,
+        )
         self.app_controller = AppController()
         self.dns_proxy: LocalDNSProxyServer | None = None
         self.ipc_server: LocalIPCServer | None = None
@@ -80,6 +85,7 @@ class AgentCore:
         self._policy_lock = threading.RLock()
         self._sync_lock = threading.Lock()
         self._dns_configured_by_agent: bool = False
+        self._was_parent_paused: bool = False
 
         self._identity: dict[str, Any] | None = None
         self._policy_payload: dict[str, Any] = {}
@@ -91,12 +97,25 @@ class AgentCore:
         # Tray UI notification queue & Anti-Abuse watchdog timestamp
         self._notifications: deque[dict[str, str]] = deque(maxlen=50)
         self._notif_lock = threading.Lock()
+        self._notified_lock_reason: str | None = None
+        self._enforce_lock: bool = False
+        self._unread_chat_count: int = 0
+        self._snapshot_requested: bool = False
+        self._recent_domain_queries: dict[str, float] = {}
+        self._recent_blocked_domains: dict[str, float] = {}
+        self._domain_dedup_lock = threading.Lock()
         self._last_tray_heartbeat_mono: float = time.monotonic()
+        self._session1_idle_sec: float | None = None
+        self._session1_idle_mono: float = 0.0
+        self._session1_fg_app: str | None = None
+        self._session1_fg_mono: float = 0.0
         self._tray_failed_reason: str | None = None
         self._self_terminated: bool = False
 
     def push_notification(self, title: str, message: str, level: str = "info") -> None:
         with self._notif_lock:
+            if any(n["title"] == title and n["message"] == message for n in self._notifications):
+                return
             self._notifications.append({"title": title, "message": message, "level": level, "ts": utcnow_iso()})
 
     def _drain_notifications(self) -> list[dict[str, str]]:
@@ -108,6 +127,35 @@ class AgentCore:
     def _on_dns_event(self, event_type: str, sld: str, reason: str) -> None:
         if not self._identity:
             return
+        now_mono = time.monotonic()
+        if event_type == "domain_query":
+            if is_infrastructure_noise_domain(sld):
+                return
+            if not self._is_browser_foreground():
+                return
+            with self._domain_dedup_lock:
+                last_seen = self._recent_domain_queries.get(sld)
+                if last_seen is not None and (now_mono - last_seen) < 60.0:
+                    return
+                self._recent_domain_queries[sld] = now_mono
+                if len(self._recent_domain_queries) > 500:
+                    cutoff = now_mono - 60.0
+                    self._recent_domain_queries = {
+                        k: v for k, v in self._recent_domain_queries.items() if v >= cutoff
+                    }
+        elif event_type == "blocked_domain":
+            with self._domain_dedup_lock:
+                last_blocked = self._recent_blocked_domains.get(sld)
+                if last_blocked is not None and (now_mono - last_blocked) < 8.0:
+                    return
+                self._recent_blocked_domains[sld] = now_mono
+                if len(self._recent_blocked_domains) > 500:
+                    cutoff = now_mono - 8.0
+                    self._recent_blocked_domains = {
+                        k: v for k, v in self._recent_blocked_domains.items() if v >= cutoff
+                    }
+            # Queue popup BEFORE SQLite write so Tray UI displays it immediately with zero DB wait
+            self.push_notification("Website Blocked", reason or f"{sld} is blocked by family policy.", "warning")
         self.repo.enqueue_event(
             device_id=self._identity["device_id"],
             child_id=self._identity["child_id"],
@@ -116,8 +164,6 @@ class AgentCore:
             duration_sec=0,
             policy_id=self._policy_id,
         )
-        if event_type == "blocked_domain":
-            self.push_notification("Website Blocked", reason or f"{sld} is blocked by family policy.", "warning")
 
     def _apply_policy_record(self, cached: dict[str, Any]) -> None:
         with self._policy_lock:
@@ -126,14 +172,20 @@ class AgentCore:
             self._policy_payload = cached["payload"]
             self._last_verified_server_time = cached.get("last_verified_server_time")
             payload_copy = dict(self._policy_payload)
+        paused = self.screentime.is_parent_paused(payload_copy)
         if self.dns_proxy is not None:
-            self.dns_proxy.update_policy(payload_copy)
+            self.dns_proxy.update_policy(payload_copy, parent_paused=paused)
         if self.enable_dns:
-            blocked_all = set(payload_copy.get("blocked_domains", [])) | set(
-                payload_copy.get("category_blocked_domains", [])
-            )
-            allowed_all = set(payload_copy.get("allowed_domains", []))
-            sync_windows_hosts_blocklist(blocked_all, allowed_all)
+            if paused or self.dns_proxy is not None:
+                # Let Local DNS Proxy (127.0.0.1:53) handle blocking so it can emit
+                # `blocked_domain` events and display the Tray UI blocking reason popup.
+                clear_windows_hosts_blocklist()
+            else:
+                blocked_all = set(payload_copy.get("blocked_domains", [])) | set(
+                    payload_copy.get("category_blocked_domains", [])
+                )
+                allowed_all = set(payload_copy.get("allowed_domains", []))
+                sync_windows_hosts_blocklist(blocked_all, allowed_all)
         logger.info("Hot-reloaded policy v%d in memory (DNS + Hosts + App + ScreenTime).", self._policy_version)
 
     def _call_with_refresh(self, fn):
@@ -179,11 +231,21 @@ class AgentCore:
         if not self._identity:
             return
         with self._policy_lock:
+            if self.screentime.is_parent_paused(self._policy_payload):
+                return
             app_rules = list(self._policy_payload.get("app_rules", []))
+            payload_copy = dict(self._policy_payload)
             policy_id = self._policy_id
-        if not app_rules:
+        group_block_rules = self.screentime.tick_app_groups(
+            payload_copy,
+            self.app_controller._active_app,
+            0.0,
+            self.app_controller._active_app_sha256,
+        )
+        combined_rules = app_rules + group_block_rules
+        if not combined_rules:
             return
-        blocked_procs = self.app_controller.scan_and_enforce(app_rules, terminate=True)
+        blocked_procs = self.app_controller.scan_and_enforce(combined_rules, terminate=True)
         for bp in blocked_procs:
             self.repo.enqueue_event(
                 device_id=self._identity["device_id"],
@@ -203,7 +265,7 @@ class AgentCore:
         with self._policy_lock:
             payload = dict(self._policy_payload)
             pol_ver = self._policy_version
-        is_weekend = self.screentime.trusted_now().weekday() >= 5
+        is_weekend = self.screentime.trusted_local_now().weekday() >= 5
         quota = int(
             payload.get("weekend_quota_sec", 10800)
             if is_weekend
@@ -211,6 +273,8 @@ class AgentCore:
         ) + self.screentime.bonus_sec
         used = int(self.screentime.used_sec)
         remaining = max(0, quota - used)
+        snap_req = self._snapshot_requested
+        self._snapshot_requested = False
         return {
             "device_id": self._identity["device_id"] if self._identity else "",
             "online": self._online,
@@ -222,8 +286,11 @@ class AgentCore:
             "remaining_sec": remaining,
             "remaining_seconds": remaining,
             "is_locked": self.screentime.is_locked,
+            "enforce_lock": bool(self._enforce_lock and not self.dry_run),
             "is_idle": self.screentime.is_idle,
             "lock_reason": self.screentime.last_lock_reason,
+            "unread_chat_count": self._unread_chat_count,
+            "snapshot_requested": snap_req,
             "notifications": self._drain_notifications(),
         }
 
@@ -239,7 +306,6 @@ class AgentCore:
             res = self.net.submit_extension_request(
                 self._identity["access_token"], requested_minutes=requested_minutes, reason=reason
             )
-            self.push_notification("Request Sent", f"Asked parent for +{requested_minutes} minutes.", "info")
             return {"status": "sent", "request": res}
         except Exception as exc:
             self.repo.enqueue_event(
@@ -252,8 +318,89 @@ class AgentCore:
             )
             return {"status": "queued_offline", "detail": str(exc)}
 
-    def _ipc_tray_heartbeat(self) -> None:
+    def _ipc_get_tasks(self) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"tasks": [], "online": False}
+        try:
+            tasks = self.net.fetch_reward_tasks(self._identity["access_token"])
+            return {"tasks": tasks, "online": True}
+        except Exception as exc:
+            return {"tasks": [], "online": False, "detail": str(exc)}
+
+    def _ipc_complete_task(self, task_id: int) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"status": "not_enrolled"}
+        try:
+            res = self.net.complete_reward_task(self._identity["access_token"], task_id)
+            return {"status": "ok", "task": res}
+        except Exception as exc:
+            return {"status": "error", "detail": str(exc)}
+
+    def _ipc_get_chat(self) -> dict[str, Any]:
+        self._unread_chat_count = 0
+        if not self._identity or not self.net:
+            return {"messages": [], "online": False}
+        try:
+            msgs = self.net.fetch_family_chat(self._identity["access_token"])
+            return {"messages": msgs, "online": True}
+        except Exception as exc:
+            return {"messages": [], "online": False, "detail": str(exc)}
+
+    def _ipc_send_chat(self, content: str) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"status": "not_enrolled"}
+        try:
+            res = self.net.send_family_chat(self._identity["access_token"], content)
+            return {"status": "ok", "message": res}
+        except Exception as exc:
+            return {"status": "error", "detail": str(exc)}
+
+    def _ipc_upload_snapshot(self, image_b64: str) -> dict[str, Any]:
+        if not self._identity or not self.net:
+            return {"status": "not_enrolled"}
+        try:
+            res = self.net.upload_snapshot(self._identity["access_token"], image_b64)
+            return {"status": "ok", "snapshot": res}
+        except Exception as exc:
+            return {"status": "error", "detail": str(exc)}
+
+    _BROWSER_PROCESS_NAMES: frozenset[str] = frozenset({
+        "chrome.exe", "msedge.exe", "browser.exe", "firefox.exe",
+        "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe",
+        "arc.exe", "chromium.exe", "coccoc.exe",
+    })
+
+    def _is_browser_foreground(self) -> bool:
+        """Return True only when the user is actively using a web browser."""
+        now_mono = time.monotonic()
+        if self._session1_fg_app is not None and (now_mono - self._session1_fg_mono) < 15.0:
+            return self._session1_fg_app.strip().lower() in self._BROWSER_PROCESS_NAMES
+        active = self.app_controller._active_app
+        if active:
+            return active.strip().lower() in self._BROWSER_PROCESS_NAMES
+        try:
+            import psutil
+
+            return any(
+                (p.info.get("name") or "").strip().lower() in self._BROWSER_PROCESS_NAMES
+                for p in psutil.process_iter(["name"])
+            )
+        except Exception:
+            return True
+
+    def _get_effective_idle_seconds(self) -> float:
+        if self._session1_idle_sec is not None and (time.monotonic() - self._session1_idle_mono) < 30.0:
+            return self._session1_idle_sec
+        return get_windows_idle_seconds()
+
+    def _ipc_tray_heartbeat(self, idle_sec: float | None = None, foreground_app: str | None = None) -> None:
         self._last_tray_heartbeat_mono = time.monotonic()
+        if idle_sec is not None:
+            self._session1_idle_sec = max(0.0, float(idle_sec))
+            self._session1_idle_mono = self._last_tray_heartbeat_mono
+        if foreground_app is not None:
+            self._session1_fg_app = str(foreground_app).strip() or ""
+            self._session1_fg_mono = self._last_tray_heartbeat_mono
 
     def _ipc_tray_failed(self, reason: str) -> None:
         """MANDATORY Anti-Abuse Rule: Tray UI reported inability to display icon -> self-terminate."""
@@ -322,25 +469,58 @@ class AgentCore:
         logger.info("Executing remote command: %s (%s)", cmd_type, cmd_id)
 
         if cmd_type == "lock_now":
+            with self._policy_lock:
+                if self.screentime.is_parent_paused(self._policy_payload):
+                    logger.info("Ignoring lock_now command because Parent Pause is active.")
+                    return
+            lock_reason = "Locked remotely by parent."
             self.screentime.force_locked = True
             self.screentime.is_locked = True
+            self.repo.set_force_locked(True)
+            self._notified_lock_reason = lock_reason
+            self._enforce_lock = True
             self.push_notification("Device Locked", "Parent remotely locked this computer.", "warning")
-            self._trigger_workstation_lock("Locked remotely by parent.", force_overlay=True)
+            if self._identity:
+                self.repo.enqueue_event(
+                    device_id=self._identity["device_id"],
+                    child_id=self._identity["child_id"],
+                    event_type="locked",
+                    subject=lock_reason,
+                    duration_sec=int(self.screentime.used_sec),
+                    policy_id=self._policy_id,
+                )
+            self._trigger_workstation_lock(lock_reason, force_overlay=True)
         elif cmd_type == "unlock":
             self.screentime.force_locked = False
             self.screentime.is_locked = False
+            self.repo.set_force_locked(False)
+            self._notified_lock_reason = None
+            self._enforce_lock = False
             with self._dry_run_overlay_lock:
                 self._dry_run_dismissed_condition = None
             self.push_notification("Device Unlocked", "Parent unlocked this computer.", "info")
         elif cmd_type == "add_15_mins":
             mins = int(payload.get("minutes", 15))
             self.screentime.add_bonus_minutes(mins)
+            self._notified_lock_reason = None
+            self._enforce_lock = False
             self.push_notification("Extra Time Granted", f"Parent added +{mins} minutes today!", "info")
         elif cmd_type == "wipe_local_data":
             self.db.wipe_all_local_data()
             self.screentime.used_sec = 0.0
             self.screentime.bonus_sec = 0
+            self.screentime.force_locked = False
+            self.repo.set_force_locked(False)
             self.push_notification("Data Wiped", "Parent deleted local activity data.", "info")
+        elif cmd_type == "take_snapshot":
+            self._snapshot_requested = True
+            now_hm = self.screentime.trusted_local_now().strftime("%H:%M")
+            self.push_notification("Screen Snapshot", f"Parent checked your screen at {now_hm}.", "info")
+        elif cmd_type == "family_chat":
+            content = str(payload.get("content", "")).strip()
+            if content:
+                self._unread_chat_count += 1
+            return
 
         if cmd_id and self._identity and self.net:
             try:
@@ -367,6 +547,7 @@ class AgentCore:
                     current_policy_version=self._policy_version,
                     client_time_iso=utcnow_iso(),
                     clock_tamper_detected=self.screentime.tamper_detected_count > 0,
+                    app_friendly_names=self.app_controller.get_discovered_friendly_names(),
                 )
             )
             self._online = True
@@ -478,6 +659,42 @@ class AgentCore:
                     payload,
                     last_verified_server_time_iso=last_srv_time,
                 )
+                if tick_res.is_parent_paused != self._was_parent_paused:
+                    self._was_parent_paused = tick_res.is_parent_paused
+                    if tick_res.is_parent_paused:
+                        self._notified_lock_reason = None
+                        if self.dns_proxy is not None:
+                            self.dns_proxy.set_parent_paused(True)
+                        if self.enable_dns:
+                            clear_windows_hosts_blocklist()
+                        self.push_notification(
+                            "Parent Pause Active",
+                            "Parent paused all device controls for up to 2 hours.",
+                            "info",
+                        )
+                    else:
+                        if self.dns_proxy is not None:
+                            self.dns_proxy.set_parent_paused(False)
+                        if self.enable_dns:
+                            if self.dns_proxy is not None:
+                                clear_windows_hosts_blocklist()
+                            else:
+                                blocked_all = set(payload.get("blocked_domains", [])) | set(
+                                    payload.get("category_blocked_domains", [])
+                                )
+                                allowed_all = set(payload.get("allowed_domains", []))
+                                sync_windows_hosts_blocklist(blocked_all, allowed_all)
+                        self.push_notification(
+                            "Parent Pause Ended",
+                            "Family safety controls have resumed.",
+                            "info",
+                        )
+                if tick_res.eye_break_due:
+                    self.push_notification(
+                        "Eye Break (20-20-20)",
+                        "You have used the screen for 20 minutes. Look 20 feet (6m) away for 20 seconds to rest your eyes!",
+                        "info",
+                    )
                 for warn in tick_res.warnings:
                     self.push_notification("Screen-Time Reminder", warn, "warning")
                     self.repo.enqueue_event(
@@ -498,19 +715,25 @@ class AgentCore:
                         policy_id=policy_id,
                     )
                 if tick_res.should_lock:
-                    self.push_notification("Workstation Locking", tick_res.lock_reason, "warning")
-                    self.repo.enqueue_event(
-                        device_id=self._identity["device_id"],
-                        child_id=self._identity["child_id"],
-                        event_type="locked",
-                        subject=tick_res.lock_reason[:120],
-                        duration_sec=tick_res.used_sec,
-                        policy_id=policy_id,
-                    )
+                    self._enforce_lock = True
+                    if self._notified_lock_reason != tick_res.lock_reason:
+                        self._notified_lock_reason = tick_res.lock_reason
+                        self.push_notification("Workstation Locking", tick_res.lock_reason, "warning")
+                        self.repo.enqueue_event(
+                            device_id=self._identity["device_id"],
+                            child_id=self._identity["child_id"],
+                            event_type="locked",
+                            subject=tick_res.lock_reason[:120],
+                            duration_sec=tick_res.used_sec,
+                            policy_id=policy_id,
+                        )
                     self._trigger_workstation_lock(tick_res.lock_reason)
-                elif self.dry_run:
-                    with self._dry_run_overlay_lock:
-                        self._dry_run_dismissed_condition = None
+                else:
+                    self._notified_lock_reason = None
+                    self._enforce_lock = False
+                    if self.dry_run:
+                        with self._dry_run_overlay_lock:
+                            self._dry_run_dismissed_condition = None
 
                 # Persist usage every 5 seconds or immediately on lock state change
                 state_changed = tick_res.is_locked != prev_locked
@@ -547,10 +770,15 @@ class AgentCore:
 
         # Load persisted daily usage & cached policy for immediate offline enforcement
         usage = self.repo.get_daily_usage(self.screentime.usage_date)
+        group_usage = self.repo.get_app_group_usage(self.screentime.usage_date)
+        persisted_force_locked = self.repo.get_force_locked()
+        self._enforce_lock = persisted_force_locked
         self.screentime.load_persisted_state(
             used_sec=usage["used_sec"],
             bonus_sec=usage["bonus_sec"],
             usage_date=usage["usage_date"],
+            group_used_sec=group_usage,
+            force_locked=persisted_force_locked,
         )
         cached_policy = self.repo.get_cached_policy()
         if cached_policy:
@@ -566,6 +794,11 @@ class AgentCore:
             on_request_time_fn=self._ipc_request_time,
             on_tray_heartbeat_fn=self._ipc_tray_heartbeat,
             on_tray_failed_fn=self._ipc_tray_failed,
+            get_tasks_fn=self._ipc_get_tasks,
+            on_complete_task_fn=self._ipc_complete_task,
+            get_chat_fn=self._ipc_get_chat,
+            on_send_chat_fn=self._ipc_send_chat,
+            on_upload_snapshot_fn=self._ipc_upload_snapshot,
         )
         self.ipc_server.start()
 
@@ -603,6 +836,8 @@ class AgentCore:
         self._st_thread.start()
 
         last_hb_mono = time.monotonic()
+        last_dns_guard_mono = time.monotonic()
+        last_group_tick_mono = time.monotonic()
         self._last_tray_heartbeat_mono = time.monotonic()
 
         # Main enforcement loop (1.5s tick for real-time app tracking & SHA-256 blocking + 60s heartbeat)
@@ -612,10 +847,43 @@ class AgentCore:
             # MANDATORY Anti-Abuse Watchdog: no stealth mode!
             if self.enable_tray_watchdog:
                 if (now_mono - self._last_tray_heartbeat_mono) > self.config.tray_watchdog_timeout_sec:
-                    self._log_and_self_terminate(
-                        f"Tray UI unresponsive for > {self.config.tray_watchdog_timeout_sec}s"
+                    if not self._is_user_desktop_active():
+                        # Wait patiently while PC is still on Windows Login screen after reboot
+                        self._last_tray_heartbeat_mono = now_mono
+                    else:
+                        self._log_and_self_terminate(
+                            f"Tray UI unresponsive for > {self.config.tray_watchdog_timeout_sec}s"
+                        )
+                        break
+
+            # F2 (NEN CO): Guard against manual Windows DNS override (e.g. changing back to 8.8.8.8)
+            if (
+                self.enable_dns
+                and self.config.dns_bind_port == 53
+                and (now_mono - last_dns_guard_mono) >= self.config.dns_guard_interval_sec
+            ):
+                last_dns_guard_mono = now_mono
+                with self._policy_lock:
+                    is_paused_now = self.screentime.is_parent_paused(self._policy_payload)
+                if not is_paused_now:
+                    reverted = verify_and_enforce_system_dns(
+                        self.config.data_dir / "original_dns.json",
+                        expected_dns=self.config.dns_bind_host,
                     )
-                    break
+                    if reverted:
+                        self.repo.enqueue_event(
+                            device_id=self._identity["device_id"],
+                            child_id=self._identity["child_id"],
+                            event_type="quota_warning",
+                            subject="dns_tamper_reverted",
+                            duration_sec=0,
+                            policy_id=self._policy_id,
+                        )
+                        self.push_notification(
+                            "Security Alert",
+                            f"Manual DNS change detected on {', '.join(reverted)}. Reverted to KidGate safe DNS.",
+                            "warning",
+                        )
 
             # F2: Real Windows Process Tracking (Top 10 apps + What I used today) & SHA-256 App Blocking
             usage_events = self.app_controller.track_foreground_app(
@@ -631,6 +899,24 @@ class AgentCore:
                     policy_id=self._policy_id,
                 )
 
+            # Advance independent per-group app budgets using real elapsed time (F1 NEN CO)
+            group_delta = max(0.0, now_mono - last_group_tick_mono)
+            last_group_tick_mono = now_mono
+            with self._policy_lock:
+                payload_grp = dict(self._policy_payload)
+            running_groups = self.app_controller.find_active_budgeted_groups(
+                payload_grp.get("app_group_budgets") or []
+            )
+            self.screentime.tick_app_groups(
+                payload_grp,
+                self.app_controller._active_app,
+                group_delta,
+                self.app_controller._active_app_sha256,
+                running_groups=running_groups,
+            )
+            if self.screentime.group_used_sec:
+                self.repo.save_app_group_usage(self.screentime.usage_date, self.screentime.group_used_sec)
+
             self._enforce_app_rules_once()
 
             # 60s Heartbeat & Offline Batch Sync
@@ -641,6 +927,21 @@ class AgentCore:
             self._stop_event.wait(timeout=1.5)
 
         self.stop()
+
+    @staticmethod
+    def _is_user_desktop_active() -> bool:
+        """Return True if an interactive user desktop (explorer.exe) is running."""
+        if sys.platform != "win32":
+            return True
+        try:
+            import psutil
+
+            return any(
+                (p.info.get("name") or "").lower() == "explorer.exe"
+                for p in psutil.process_iter(["name"])
+            )
+        except Exception:
+            return True
 
     def stop(self) -> None:
         self._stop_event.set()

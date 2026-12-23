@@ -10,7 +10,13 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from server.app.config import get_settings
-from server.app.crypto import decrypt_field, encrypt_field
+from server.app.crypto import (
+    build_totp_uri,
+    decrypt_field,
+    encrypt_field,
+    generate_totp_secret,
+    verify_totp_code,
+)
 from server.app.database import get_db
 from server.app.models import (
     Child,
@@ -19,6 +25,7 @@ from server.app.models import (
     Event,
     TimeExtensionRequest,
     User,
+    UserTotp,
     WebSession,
     utcnow,
 )
@@ -28,6 +35,7 @@ from server.app.schemas import (
     LoginRequest,
     LoginResponse,
     RegisterRequest,
+    SafeUninstallRequest,
     UserOut,
 )
 from server.app.security import (
@@ -129,6 +137,14 @@ def login(
             user.failed_login_attempts = 0
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+
+    totp_row = db.get(UserTotp, user.id)
+    if totp_row is not None and totp_row.enabled:
+        if not body.totp_code or not body.totp_code.strip():
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="TOTP_REQUIRED")
+        secret = decrypt_field(totp_row.secret_encrypted)
+        if not verify_totp_code(secret, body.totp_code):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid 2FA verification code.")
 
     # Successful login: reset lockout counters and issue server-side session
     user.failed_login_attempts = 0
@@ -326,3 +342,130 @@ async def delete_all_child_data(
         "devices_queued": len(devices),
         "devices_pushed_realtime": pushed_count,
     }
+
+
+# ---------------------------------------------------------------------------
+# F4 (NEN CO): Parent-Password Verified Uninstall & F5 (DIEM CONG): TOTP 2FA
+# ---------------------------------------------------------------------------
+@router.post("/verify-parent-uninstall")
+def verify_parent_uninstall(
+    body: SafeUninstallRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Verify parent credentials before uninstalling KidGate Agent and log the event."""
+    email = body.email.strip().lower()
+    user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    if user is None or not user.is_active or user.role not in ("parent", "admin"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid parent credentials.")
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid parent credentials.")
+
+    totp_row = db.get(UserTotp, user.id)
+    if totp_row is not None and totp_row.enabled:
+        if not body.totp_code or not body.totp_code.strip():
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="TOTP_REQUIRED")
+        if not verify_totp_code(decrypt_field(totp_row.secret_encrypted), body.totp_code):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid 2FA verification code.")
+
+    record_audit_log(
+        db,
+        parent_id=user.id,
+        child_id=None,
+        actor=user,
+        action="agent.uninstall_authorized",
+        resource_type="device",
+        resource_id=body.device_id,
+        source_ip=get_client_ip(request),
+        new_value={"authorized": True, "device_id": body.device_id},
+    )
+    db.commit()
+    return {"authorized": True, "parent_email": user.email}
+
+
+@router.get("/totp/status")
+def totp_status(
+    ctx: tuple[User, WebSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    user, _ws = ctx
+    row = db.get(UserTotp, user.id)
+    return {"enabled": bool(row is not None and row.enabled)}
+
+
+@router.post("/totp/setup")
+def totp_setup(
+    ctx: tuple[User, WebSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    user, _ws = ctx
+    secret = generate_totp_secret()
+    enc = encrypt_field(secret)
+    row = db.get(UserTotp, user.id)
+    if row is None:
+        db.add(UserTotp(user_id=user.id, secret_encrypted=enc, enabled=False))
+    else:
+        row.secret_encrypted = enc
+        row.enabled = False
+    db.commit()
+    return {"secret": secret, "otpauth_uri": build_totp_uri(secret, user.email)}
+
+
+@router.post("/totp/enable")
+def totp_enable(
+    body: dict[str, str],
+    request: Request,
+    ctx: tuple[User, WebSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    user, _ws = ctx
+    row = db.get(UserTotp, user.id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run TOTP setup first.")
+    code = str(body.get("code", "")).strip()
+    if not verify_totp_code(decrypt_field(row.secret_encrypted), code):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid 6-digit TOTP code.")
+    row.enabled = True
+    record_audit_log(
+        db,
+        parent_id=user.id,
+        child_id=None,
+        actor=user,
+        action="auth.totp_enabled",
+        resource_type="user",
+        resource_id=str(user.id),
+        source_ip=get_client_ip(request),
+        new_value={"totp_enabled": True},
+    )
+    db.commit()
+    return {"enabled": True}
+
+
+@router.post("/totp/disable")
+def totp_disable(
+    body: dict[str, str],
+    request: Request,
+    ctx: tuple[User, WebSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    user, _ws = ctx
+    row = db.get(UserTotp, user.id)
+    if row is None or not row.enabled:
+        return {"enabled": False}
+    code = str(body.get("code", "")).strip()
+    if not verify_totp_code(decrypt_field(row.secret_encrypted), code):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid 6-digit TOTP code.")
+    row.enabled = False
+    record_audit_log(
+        db,
+        parent_id=user.id,
+        child_id=None,
+        actor=user,
+        action="auth.totp_disabled",
+        resource_type="user",
+        resource_id=str(user.id),
+        source_ip=get_client_ip(request),
+        new_value={"totp_enabled": False},
+    )
+    db.commit()
+    return {"enabled": False}

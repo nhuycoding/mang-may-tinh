@@ -17,7 +17,7 @@ import sys
 
 from agent.src.config import AgentConfig
 from agent.src.service.agent_core import AgentCore
-from agent.src.service.network_dns import is_windows_admin
+from agent.src.service.network_dns import install_console_close_handler, is_windows_admin
 
 logging.basicConfig(
     level=logging.INFO,
@@ -66,6 +66,15 @@ def main() -> None:
             logger.warning("Could not auto-spawn Tray UI: %s", exc)
 
     try:
+        def _cleanup_on_close() -> None:
+            core.stop()
+            if tray_proc is not None and tray_proc.poll() is None:
+                try:
+                    tray_proc.terminate()
+                except Exception:
+                    pass
+
+        install_console_close_handler(_cleanup_on_close)
         mode_note = " [DRY-RUN: simulated lock overlay]" if cfg.dry_run else ""
         if not args.no_dns and sys.platform == "win32" and not is_windows_admin():
             logger.warning(

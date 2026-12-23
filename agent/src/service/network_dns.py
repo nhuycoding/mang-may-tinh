@@ -92,6 +92,8 @@ def configure_system_dns(backup_file: Path, dns_ip: str = "127.0.0.1") -> list[d
             continue
         ps_set = f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('{dns_ip}')"
         r = _run_ps(ps_set)
+        if dns_ip == "127.0.0.1":
+            _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('::1')")
         if r.returncode == 0:
             configured.append(ad)
             logger.info("Configured DNS=%s on adapter '%s' (ifIndex=%s)", dns_ip, name, idx)
@@ -112,6 +114,82 @@ def configure_system_dns(backup_file: Path, dns_ip: str = "127.0.0.1") -> list[d
     return configured
 
 
+def verify_and_enforce_system_dns(backup_file: Path, expected_dns: str = "127.0.0.1") -> list[str]:
+    """Ensure active Windows network adapters still use `expected_dns`; revert manual overrides (F2)."""
+    if sys.platform != "win32" or not is_windows_admin():
+        return []
+
+    ps_query = (
+        "$adapters = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Virtual -eq $false }; "
+        "if (-not $adapters) { $adapters = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } }; "
+        "$out = @(); "
+        "foreach ($a in $adapters) { "
+        "  $cur = (Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses; "
+        "  $cur6 = (Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv6 -ErrorAction SilentlyContinue).ServerAddresses; "
+        "  $out += [PSCustomObject]@{ ifIndex = $a.ifIndex; Name = $a.Name; CurrentDNS = @($cur); CurrentDNS6 = @($cur6) } "
+        "}; "
+        "$out | ConvertTo-Json -Compress"
+    )
+    try:
+        res = _run_ps(ps_query)
+        raw = (res.stdout or "").strip()
+        if not raw:
+            return []
+        parsed = json.loads(raw)
+        adapters: list[dict[str, Any]] = parsed if isinstance(parsed, list) else [parsed]
+    except Exception as exc:
+        logger.debug("DNS guard adapter query failed: %s", exc)
+        return []
+
+    reverted: list[str] = []
+    for ad in adapters:
+        idx = ad.get("ifIndex")
+        name = str(ad.get("Name") or "")
+        cur = [str(x).strip() for x in (ad.get("CurrentDNS") or []) if str(x).strip()]
+        cur6 = [str(x).strip() for x in (ad.get("CurrentDNS6") or []) if str(x).strip()]
+        if idx is None:
+            continue
+        v4_ok = cur == [expected_dns]
+        v6_ok = (expected_dns != "127.0.0.1") or (not cur6) or (cur6 == ["::1"])
+        if v4_ok and v6_ok:
+            continue
+
+        # Save original DNS once if backup doesn't exist yet (avoid saving 127.0.0.1)
+        if not backup_file.exists():
+            try:
+                backup_file.parent.mkdir(parents=True, exist_ok=True)
+                orig_clean = [s for s in cur if s != expected_dns]
+                backup_file.write_text(
+                    json.dumps([{"ifIndex": idx, "Name": name, "OriginalDNS": orig_clean}], indent=2),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+
+        changed = False
+        if not v4_ok:
+            r = _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('{expected_dns}')")
+            if r.returncode == 0:
+                changed = True
+        if not v6_ok:
+            r6 = _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ('::1')")
+            if r6.returncode == 0:
+                changed = True
+        if changed:
+            reverted.append(name or str(idx))
+            logger.warning(
+                "Manual DNS change detected on '%s' (was v4=%s, v6=%s) -> enforced %s / ::1.",
+                name,
+                cur or ["DHCP"],
+                cur6 or ["DHCP"],
+                expected_dns,
+            )
+
+    if reverted:
+        flush_windows_dns_cache()
+    return reverted
+
+
 def restore_system_dns(backup_file: Path) -> None:
     """Restore Windows network adapters' original DNS settings (or reset to DHCP) and flush cache."""
     if sys.platform != "win32" or not is_windows_admin():
@@ -130,11 +208,10 @@ def restore_system_dns(backup_file: Path) -> None:
             orig = [s for s in (ad.get("OriginalDNS") or []) if s and s != "127.0.0.1"]
             if idx is None:
                 continue
+            _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ResetServerAddresses")
             if orig:
                 addr_list = ",".join(f"'{s}'" for s in orig)
                 _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ServerAddresses ({addr_list})")
-            else:
-                _run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {int(idx)} -ResetServerAddresses")
         try:
             backup_file.unlink(missing_ok=True)
         except Exception:
@@ -216,3 +293,28 @@ def _strip_managed_hosts_block(content: str) -> str:
         if not inside:
             out.append(line)
     return "\n".join(out).rstrip() + "\n"
+
+
+def install_console_close_handler(on_close) -> None:
+    """Register a Windows console control handler so clicking 'X' restores DNS cleanly."""
+    if sys.platform != "win32":
+        return
+    try:
+        import win32api  # type: ignore
+
+        def _ctrl_handler(ctrl_type: int) -> bool:
+            # 0=CTRL_C, 1=CTRL_BREAK, 2=CTRL_CLOSE (X button), 5=LOGOFF, 6=SHUTDOWN
+            if ctrl_type in (0, 1, 2, 5, 6):
+                try:
+                    on_close()
+                except Exception:
+                    pass
+                if ctrl_type in (2, 5, 6):
+                    return True
+            return False
+
+        # Keep a reference on the function to prevent garbage collection of the callback
+        install_console_close_handler._handler = _ctrl_handler  # type: ignore[attr-defined]
+        win32api.SetConsoleCtrlHandler(_ctrl_handler, True)
+    except Exception as exc:
+        logger.debug("Could not install Windows console close handler: %s", exc)

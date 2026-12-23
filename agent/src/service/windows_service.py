@@ -11,10 +11,21 @@ Console debug mode:
 from __future__ import annotations
 
 import logging
+import os
 import sys
+from pathlib import Path
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+try:
+    os.chdir(str(_PROJECT_ROOT))
+except Exception:
+    pass
 
 from agent.src.config import AgentConfig
 from agent.src.service.agent_core import AgentCore
+from agent.src.service.network_dns import install_console_close_handler
 
 logging.basicConfig(
     level=logging.INFO,
@@ -77,6 +88,7 @@ def main() -> None:
             enable_tray_watchdog=enable_watchdog,
             dry_run=cfg.dry_run,
         )
+        install_console_close_handler(core.stop)
         try:
             core.start()
         except KeyboardInterrupt:

@@ -22,6 +22,28 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=128)
+    totp_code: str | None = Field(default=None, max_length=16)
+
+
+class SafeUninstallRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=128)
+    totp_code: str | None = Field(default=None, max_length=16)
+    device_id: str | None = Field(default=None, max_length=64)
+
+
+class RewardTaskCreateRequest(BaseModel):
+    child_id: int
+    title: str = Field(min_length=2, max_length=160)
+    reward_minutes: int = Field(default=15, ge=5, le=120)
+
+
+class FamilyMessageCreateRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=1000)
+
+
+class DeviceSnapshotUploadRequest(BaseModel):
+    image_b64: str = Field(min_length=32, max_length=2_500_000)
 
 
 class UserOut(BaseModel):
@@ -130,6 +152,13 @@ class AppRule(BaseModel):
         return v
 
 
+class AppGroupBudgetIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    apps: list[str] = Field(default_factory=list)
+    app_hashes: list[str] = Field(default_factory=list)
+    daily_limit_sec: int = Field(default=0, ge=0, le=86400)
+
+
 class PolicyUpdateRequest(BaseModel):
     weekday_quota_sec: int | None = Field(default=None, ge=60, le=86400)
     weekend_quota_sec: int | None = Field(default=None, ge=60, le=86400)
@@ -139,10 +168,12 @@ class PolicyUpdateRequest(BaseModel):
     offline_expiry_days: int | None = Field(default=None, ge=1, le=30)
     offline_expiry_mode: Literal["fail_closed", "fail_open"] | None = None
     safesearch_enabled: bool | None = None
+    eye_break_enabled: bool | None = None
     blocked_categories: list[str] | None = None
     allowed_domains: list[str] | None = None
     blocked_domains: list[str] | None = None
     app_rules: list[AppRule] | None = None
+    app_group_budgets: list[AppGroupBudgetIn] | None = None
 
     @field_validator("weekly_schedule")
     @classmethod
@@ -229,6 +260,7 @@ class HeartbeatRequest(BaseModel):
     current_policy_version: int = Field(ge=0)
     client_time: datetime
     clock_tamper_detected: bool = False
+    app_friendly_names: dict[str, str] = Field(default_factory=dict)
 
 
 class PendingCommandOut(BaseModel):

@@ -74,3 +74,17 @@ def test_agent_dpapi_fallback_protect_unprotect():
     blob = protect_secret("agent-refresh-token-xyz")
     assert b"agent-refresh-token-xyz" not in blob
     assert unprotect_secret(blob) == "agent-refresh-token-xyz"
+
+
+def test_totp_2fa_secret_uri_and_verification():
+    from server.app.crypto import _totp_at, build_totp_uri, generate_totp_secret, verify_totp_code
+
+    secret = generate_totp_secret()
+    assert len(secret) >= 16
+    uri = build_totp_uri(secret, "parent@ogk.local")
+    assert uri.startswith("otpauth://totp/") and "KidGate" in uri
+
+    fixed_ts = 1_700_000_000
+    valid_code = _totp_at(secret, fixed_ts // 30)
+    assert verify_totp_code(secret, valid_code, now_ts=fixed_ts) is True
+    assert verify_totp_code(secret, "000000" if valid_code != "000000" else "999999", now_ts=fixed_ts) is False

@@ -13,7 +13,7 @@
         </span>
       </div>
       <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">{{ req.reason or t.ext_default_reason }}</p>
-      <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">{{ t.ext_device }}: {{ req.device_id[:8] }}... &bull; {{ req.created_at }}</p>
+      <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">{{ t.ext_device }}: {{ req.device_id[:8] }}... &bull; {{ req.created_at | vn_time('%Y-%m-%d %H:%M') }}</p>
     </div>
     {% if req.status == 'pending' %}
     <div class="flex items-center gap-2 shrink-0">

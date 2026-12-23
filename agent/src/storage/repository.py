@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from agent.src.storage.db import AgentLocalDB
 from agent.src.storage.dpapi import protect_secret, unprotect_secret
+
+VN_TZ = timezone(timedelta(hours=7))
 
 
 def utcnow_iso() -> str:
@@ -213,8 +215,7 @@ class AgentRepository:
         """Return child-friendly 'What I used today' from local SQLite (works even offline)."""
         with self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT type, subject, duration_sec, ts FROM offline_events WHERE substr(ts, 1, 10) = ? ORDER BY id DESC",
-                (usage_date,),
+                "SELECT type, subject, duration_sec, ts FROM offline_events ORDER BY id DESC LIMIT 2000"
             ).fetchall()
 
         apps: dict[str, int] = {}
@@ -222,12 +223,24 @@ class AgentRepository:
         blocked: list[dict[str, str]] = []
         for r in rows:
             t, subj, dur, ts = r["type"], r["subject"], int(r["duration_sec"]), r["ts"]
+            try:
+                dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                dt_vn = dt.astimezone(VN_TZ)
+                ev_date = dt_vn.strftime("%Y-%m-%d")
+                ev_time = dt_vn.strftime("%H:%M")
+            except Exception:
+                ev_date = str(ts)[:10]
+                ev_time = str(ts)[11:16]
+            if ev_date != usage_date:
+                continue
             if t in ("app_start", "app_stop"):
                 apps[subj] = apps.get(subj, 0) + dur
             elif t == "domain_query":
                 sites[subj] = sites.get(subj, 0) + 1
             elif t in ("blocked_app", "blocked_domain"):
-                blocked.append({"time": ts[11:16], "kind": "App" if t == "blocked_app" else "Website", "name": subj})
+                blocked.append({"time": ev_time, "kind": "App" if t == "blocked_app" else "Website", "name": subj})
 
         return {
             "date": usage_date,
@@ -290,6 +303,47 @@ class AgentRepository:
                     int(tamper_detected_count),
                 ),
             )
+            conn.commit()
+
+    def get_force_locked(self) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM agent_state WHERE key = 'force_locked'"
+            ).fetchone()
+        return bool(row and row["value"] == "1")
+
+    def set_force_locked(self, locked: bool) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agent_state (key, value) VALUES ('force_locked', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                ("1" if locked else "0",),
+            )
+            conn.commit()
+
+    def get_app_group_usage(self, usage_date: str) -> dict[str, int]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT group_name, used_sec FROM app_group_usage WHERE usage_date = ?",
+                (usage_date,),
+            ).fetchall()
+        return {str(r["group_name"]): int(r["used_sec"]) for r in rows}
+
+    def save_app_group_usage(self, usage_date: str, group_used: dict[str, float]) -> None:
+        if not group_used:
+            return
+        with self.db.connect() as conn:
+            for gname, sec in group_used.items():
+                conn.execute(
+                    """
+                    INSERT INTO app_group_usage (usage_date, group_name, used_sec)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(usage_date, group_name) DO UPDATE SET used_sec=excluded.used_sec
+                    """,
+                    (usage_date, gname, int(sec)),
+                )
             conn.commit()
 
     # ------------------------------------------------------------------

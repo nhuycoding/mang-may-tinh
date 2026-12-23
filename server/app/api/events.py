@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+VN_TZ = timezone(timedelta(hours=7))
+
 from server.app.database import get_db
-from server.app.models import Child, Command, Device, Event, Policy, TimeExtensionRequest, User, utcnow
+from server.app.models import AppMetadata, Child, Command, Device, Event, Policy, TimeExtensionRequest, User, utcnow
 from server.app.schemas import (
     EventBatchRequest,
     EventBatchResponse,
@@ -139,9 +142,9 @@ def device_heartbeat(
     skew_sec = int((client_ts - now).total_seconds())
 
     last_hb = _as_utc(device.last_heartbeat_at)
-    same_utc_day = last_hb is not None and last_hb.date() == now.date()
+    same_local_day = last_hb is not None and last_hb.astimezone(VN_TZ).date() == now.astimezone(VN_TZ).date()
     device.last_heartbeat_at = now
-    if same_utc_day:
+    if same_local_day:
         device.used_quota_sec_today = max(device.used_quota_sec_today, body.used_quota_sec_today)
     else:
         device.used_quota_sec_today = body.used_quota_sec_today
@@ -151,6 +154,18 @@ def device_heartbeat(
     # Anti-clock tampering detection (F1): flag if clock skew > 120s or Agent reported tamper
     clock_tampered = body.clock_tamper_detected or abs(skew_sec) > 120
     device.status = "tampered" if clock_tampered else body.status
+
+    if body.app_friendly_names:
+        for raw_proc, raw_friendly in list(body.app_friendly_names.items())[:100]:
+            proc_key = str(raw_proc).strip().lower()[:120]
+            friendly_val = str(raw_friendly).strip()[:255]
+            if not proc_key or not friendly_val:
+                continue
+            existing_meta = db.get(AppMetadata, proc_key)
+            if existing_meta is None:
+                db.add(AppMetadata(process_name=proc_key, friendly_name=friendly_val))
+            elif existing_meta.friendly_name != friendly_val:
+                existing_meta.friendly_name = friendly_val
 
     policy = db.execute(select(Policy).where(Policy.child_id == device.child_id)).scalar_one_or_none()
     latest_version = policy.policy_version if policy is not None else 1

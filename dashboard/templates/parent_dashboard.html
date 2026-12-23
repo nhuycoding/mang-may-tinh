@@ -1,18 +1,34 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}{{ t.dash_title }}{% endblock %}
 
 {% block content %}
+{% set active_devices = devices | rejectattr('is_revoked') | list if devices else [] %}
+{% set primary_dev = active_devices[0] if active_devices else none %}
 <div class="space-y-6">
   <!-- Header & Child Selector -->
   <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
     <div>
-      <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">{{ t.dash_title }}</h1>
-      <p class="text-sm text-slate-500 dark:text-slate-400">{{ t.dash_subtitle }}</p>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">{{ t.dash_title }}</h1>
+        {% if selected_child and primary_dev %}
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border
+          {% if primary_dev.status == 'online' %}bg-emerald-50 dark:bg-emerald-900/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300
+          {% elif primary_dev.status == 'locked' %}bg-rose-50 dark:bg-rose-900/30 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300
+          {% else %}bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300{% endif %}">
+          <span class="w-1.5 h-1.5 rounded-full
+            {% if primary_dev.status == 'online' %}bg-emerald-500 animate-pulse
+            {% elif primary_dev.status == 'locked' %}bg-rose-500
+            {% else %}bg-slate-400{% endif %}"></span>
+          {{ t['status_' + primary_dev.status] | default(primary_dev.status) }}
+        </span>
+        {% endif %}
+      </div>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{{ t.dash_subtitle }}</p>
     </div>
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2.5">
       {% if children %}
       <select id="child-selector" onchange="window.location.href='/dashboard?child_id=' + this.value"
-              class="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2 text-sm font-medium">
+              class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 pl-3 pr-8 py-2 text-sm font-medium shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
         {% for c in children %}
         <option value="{{ c.id }}" {% if selected_child and c.id == selected_child.id %}selected{% endif %}>
           {{ c.name }} ({{ t.dash_ages }} {{ c.age_group }})
@@ -20,38 +36,80 @@
         {% endfor %}
       </select>
       {% endif %}
+      {% if selected_child and primary_dev %}
+        {% if primary_dev.status == 'locked' %}
+        <button type="button" onclick="quickToggleDeviceLock('{{ primary_dev.id }}', 'unlock')"
+                class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium shadow-sm transition">
+          {{ t.dev_unlock }}
+        </button>
+        {% else %}
+        <button type="button" onclick="quickToggleDeviceLock('{{ primary_dev.id }}', 'lock_now')"
+                {% if policy_payload and policy_payload.parent_pause_until %}disabled title="{{ t.pause_active_banner }}"{% endif %}
+                class="px-3.5 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-sm font-medium shadow-sm transition {% if policy_payload and policy_payload.parent_pause_until %}opacity-50 cursor-not-allowed{% endif %}">
+          {{ t.dev_lock_now }}
+        </button>
+        {% endif %}
+      {% endif %}
       <button onclick="document.getElementById('add-child-modal').classList.remove('hidden')"
-              class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">
+              class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shadow-sm transition">
         {{ t.dash_add_child }}
       </button>
+      {% if selected_child %}
+      {% if policy_payload and policy_payload.parent_pause_until %}
+      <button onclick="toggleParentPause({{ selected_child.id }}, true)"
+              class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium shadow-sm transition">
+        {{ t.pause_btn_resume }}
+      </button>
+      {% else %}
+      <button onclick="toggleParentPause({{ selected_child.id }}, false)"
+              class="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-medium shadow-sm transition">
+        {{ t.pause_btn_2h }}
+      </button>
+      {% endif %}
+      {% endif %}
     </div>
   </div>
 
+  {% if selected_child and policy_payload and policy_payload.parent_pause_until %}
+  <div class="rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm text-amber-900 dark:text-amber-200">
+    <div>
+      <span class="font-semibold">{{ t.pause_active_banner }}:</span>
+      <span class="font-bold">{{ policy_payload.parent_pause_until | vn_time('%H:%M %d/%m/%Y (UTC+7)') }}</span>
+    </div>
+    <button onclick="toggleParentPause({{ selected_child.id }}, true)"
+            class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold self-start sm:self-auto">
+      {{ t.pause_btn_resume }}
+    </button>
+  </div>
+  {% endif %}
+
   {% if not selected_child %}
-  <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center">
+  <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center">
     <h2 class="text-lg font-semibold text-slate-800 dark:text-slate-100">{{ t.dash_no_child_title }}</h2>
     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">{{ t.dash_no_child_desc }}</p>
   </div>
   {% else %}
 
-  <!-- Mobile-friendly Section Tabs -->
-  <div class="flex overflow-x-auto gap-2 pb-1 border-b border-slate-200 dark:border-slate-800" role="tablist">
-    <button onclick="switchTab('overview')" id="tab-btn-overview"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl bg-indigo-600 text-white whitespace-nowrap">
-      {{ t.tab_overview }}
-    </button>
-    <button onclick="switchTab('devices')" id="tab-btn-devices"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
-      {{ t.tab_devices }} ({{ devices | length }})
-    </button>
-    <button onclick="switchTab('policy')" id="tab-btn-policy"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
-      {{ t.tab_policy }} (v{{ policy.policy_version }})
-    </button>
-    <button onclick="switchTab('audit')" id="tab-btn-audit"
-            class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
-      {{ t.tab_audit }}
-    </button>
+  <!-- Segmented Pill Section Tabs (OptiCam Studio style) -->
+  <div class="flex overflow-x-auto pb-1">
+    <div class="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" role="tablist">
+      <button onclick="switchTab('overview')" id="tab-btn-overview"
+              class="tab-btn px-4 py-1.5 text-sm font-semibold rounded-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
+        {{ t.tab_overview }}
+      </button>
+      <button onclick="switchTab('devices')" id="tab-btn-devices"
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
+        {{ t.tab_devices }} ({{ devices | length }})
+      </button>
+      <button onclick="switchTab('policy')" id="tab-btn-policy"
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
+        {{ t.tab_policy }} (v{{ policy.policy_version }})
+      </button>
+      <button onclick="switchTab('audit')" id="tab-btn-audit"
+              class="tab-btn px-4 py-1.5 text-sm font-medium rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-slate-900/60 whitespace-nowrap transition">
+        {{ t.tab_audit }}
+      </button>
+    </div>
   </div>
 
   <!-- =================================================================== -->
@@ -60,44 +118,66 @@
   <div id="tab-overview" class="tab-panel space-y-6">
     <!-- KPI Row -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_used_today }}</div>
-        <div class="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+      {% set raw_pct = ((summary.used_today_sec / summary.daily_quota_sec) * 100) if summary.daily_quota_sec > 0 else 0 %}
+      {% set used_pct = 100 if raw_pct > 100 else (0 if raw_pct < 0 else raw_pct) %}
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_used_today }}</div>
+          <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">{{ used_pct | round(0) | int }}%</span>
+        </div>
+        <div class="text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums">
           {{ (summary.used_today_sec / 60) | round(1) }} <span class="text-sm font-normal text-slate-500 dark:text-slate-400">{{ t.unit_min }}</span>
         </div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.kpi_quota }}: {{ (summary.daily_quota_sec / 60) | round(0) | int }} {{ t.unit_min }}</div>
+        <div class="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden mt-2.5">
+          <div class="h-full rounded-full transition-all duration-300
+            {% if used_pct >= 90 %}bg-rose-500{% elif used_pct >= 75 %}bg-amber-500{% else %}bg-indigo-600{% endif %}"
+            style="width: {{ used_pct | round(1) }}%"></div>
+        </div>
       </div>
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_remaining_today }}</div>
-        <div class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_remaining_today }}</div>
+        <div class="text-2xl font-semibold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums">
           {{ (summary.remaining_today_sec / 60) | round(1) }} <span class="text-sm font-normal text-slate-500 dark:text-slate-400">{{ t.unit_min }}</span>
         </div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.kpi_policy }} v{{ policy.policy_version }}</div>
       </div>
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_blocked_7d }}</div>
-        <div class="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">{{ summary.block_counts.total }}</div>
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_blocked_7d }}</div>
+        <div class="text-2xl font-semibold text-slate-900 dark:text-slate-100 mt-1.5 tabular-nums">{{ summary.block_counts.total }}</div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">
           {{ summary.block_counts.blocked_apps }} {{ t.kpi_apps }} &bull; {{ summary.block_counts.blocked_domains }} {{ t.kpi_sites }}
         </div>
       </div>
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.kpi_extension_requests }}</div>
-        <div class="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">{{ summary.pending_extension_requests }}</div>
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ t.kpi_extension_requests }}</div>
+        <div class="text-2xl font-semibold text-indigo-600 dark:text-indigo-400 mt-1.5 tabular-nums">{{ summary.pending_extension_requests }}</div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.kpi_pending_review }}</div>
       </div>
     </div>
 
     <!-- Chart + Extension Requests Queue -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <div class="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-        <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-3">{{ t.chart_7day_title }}</h2>
+      <div class="lg:col-span-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.chart_7day_title }}</h2>
+          <div class="flex items-center gap-2">
+            <a href="/reports/{{ selected_child.id }}/export.csv?days=7"
+               class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+              {{ t.report_export_csv }}
+            </a>
+            <a href="/reports/{{ selected_child.id }}/print?days=7" target="_blank" rel="noopener"
+               class="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 text-xs font-semibold">
+              {{ t.report_export_pdf }}
+            </a>
+          </div>
+        </div>
         <div class="h-64">
           <canvas id="usageChart"></canvas>
         </div>
       </div>
 
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.ext_queue_title }}</h2>
           <button hx-get="/dashboard/partials/extensions?child_id={{ selected_child.id }}"
@@ -106,15 +186,114 @@
             {{ t.ext_refresh }}
           </button>
         </div>
-        <div id="extensions-container">
+        <div id="extensions-container"
+             hx-get="/dashboard/partials/extensions?child_id={{ selected_child.id }}"
+             hx-trigger="every 4s[document.visibilityState==='visible']"
+             class="max-h-[340px] overflow-y-auto pr-1">
           {% include "partials/extensions.html" %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Reward Tasks (F1 CO THI TOT) -->
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div>
+        <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.task_title }}</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.task_desc }}</p>
+      </div>
+      <form id="reward-task-form" class="flex flex-col sm:flex-row gap-2">
+        <input id="task_title_input" type="text" required placeholder="{{ t.task_name_ph }}"
+               class="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+        <div class="flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 shrink-0">
+          <input id="task_minutes_input" type="number" min="5" max="120" value="15"
+                 class="w-16 bg-transparent text-slate-900 dark:text-slate-100 text-sm focus:outline-none" />
+          <span class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t.unit_min }}</span>
+        </div>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0">
+          {{ t.task_create }}
+        </button>
+      </form>
+      <div class="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+        {% for tk in reward_tasks %}
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm">
+          <div>
+            <span class="font-semibold text-slate-800 dark:text-slate-100">{{ tk.title }}</span>
+            <span class="ml-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400">+{{ tk.reward_minutes }} {{ t.unit_min }}</span>
+            <span class="ml-2 px-2 py-0.5 rounded-full text-xs font-semibold
+              {% if tk.status == 'approved' %}bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300
+              {% elif tk.status == 'completed_by_child' %}bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300
+              {% elif tk.status == 'rejected' %}bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300
+              {% else %}bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200{% endif %}">
+              {{ t['task_status_' + tk.status] | default(tk.status) }}
+            </span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            {% if tk.status in ('pending', 'completed_by_child') %}
+            <button onclick="decideRewardTask({{ tk.id }}, 'approved')"
+                    class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
+              {{ t.task_approve }}
+            </button>
+            <button onclick="decideRewardTask({{ tk.id }}, 'denied')"
+                    class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
+              {{ t.task_reject }}
+            </button>
+            <button onclick="deleteRewardTask({{ tk.id }})"
+                    class="px-3 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+              {{ t.task_cancel }}
+            </button>
+            {% else %}
+            <button onclick="deleteRewardTask({{ tk.id }})"
+                    class="px-3 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold">
+              {{ t.task_delete }}
+            </button>
+            {% endif %}
+          </div>
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.task_empty }}</p>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Transparent Parent Snapshot (Compact Bar when collapsed) -->
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 px-5 py-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)] space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.snap_title }}</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.snap_desc }}</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+          <button type="button" id="snap-show-btn" onclick="toggleSnapshotPreview(true)"
+                  class="hidden px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition">
+            {% if lang == 'vi' %}Hiện ảnh gần nhất{% else %}Show latest{% endif %}
+          </button>
+          <button type="button" id="snap-btn" onclick="requestChildSnapshot()"
+                  class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shadow-sm transition">
+            {{ t.snap_btn }}
+          </button>
+        </div>
+      </div>
+      <div id="snap-status" class="hidden text-xs font-medium text-indigo-600 dark:text-indigo-400"></div>
+      <div id="snap-preview-box" class="hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 text-center">
+        <div id="snap-img-wrap" class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div id="snap-time-lbl" class="text-xs font-medium text-slate-500 dark:text-slate-400"></div>
+            <button type="button" onclick="toggleSnapshotPreview(false)"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition">
+              <span>{% if lang == 'vi' %}Ẩn ảnh{% else %}Hide{% endif %}</span>
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <img id="snap-img" src="" alt="Screen snapshot" class="max-h-96 mx-auto rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer" onclick="window.open(this.src, '_blank')" />
         </div>
       </div>
     </div>
 
     <!-- Top 10 Apps & Top 10 Domains -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-3">{{ t.top_apps_title }}</h2>
         {% if summary.top_apps %}
         <div class="overflow-x-auto">
@@ -128,8 +307,13 @@
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
               {% for item in summary.top_apps %}
               <tr>
-                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">{{ item.name }}</td>
-                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300">{{ item.minutes }} {{ t.unit_min }}</td>
+                <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
+                  {{ item.display_name or item.name }}
+                  {% if item.display_name and item.display_name.lower() != item.name.lower() %}
+                  <span class="text-xs font-normal text-slate-400 dark:text-slate-500">({{ item.name }})</span>
+                  {% endif %}
+                </td>
+                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">{{ item.minutes }} {{ t.unit_min }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -140,7 +324,7 @@
         {% endif %}
       </div>
 
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-3">{{ t.top_domains_title }}</h2>
         {% if summary.top_domains %}
         <div class="overflow-x-auto">
@@ -155,7 +339,7 @@
               {% for item in summary.top_domains %}
               <tr>
                 <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">{{ item.domain }}</td>
-                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300">{{ item.queries }}</td>
+                <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">{{ item.queries }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -173,7 +357,7 @@
   <!-- =================================================================== -->
   <div id="tab-devices" class="tab-panel hidden space-y-6">
     <!-- Pairing Code Generator -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.enroll_title }}</h2>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{{ t.enroll_desc }}</p>
@@ -190,7 +374,7 @@
     <!-- Enrolled Devices List -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       {% for dev in devices %}
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex items-start justify-between gap-2">
           <div>
             <h3 class="font-bold text-slate-900 dark:text-slate-100">{{ dev.device_name }}</h3>
@@ -210,13 +394,14 @@
           <div>{{ t.dev_policy }}: <span class="font-semibold text-slate-800 dark:text-slate-100">v{{ dev.current_policy_version }}</span></div>
           <div>{{ t.dev_used_today }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ (dev.used_quota_sec_today / 60) | round(1) }}m</span></div>
           <div>{{ t.dev_clock_skew }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ dev.last_clock_skew_sec }}s</span></div>
-          <div>{{ t.dev_heartbeat }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ dev.last_heartbeat_at.strftime('%H:%M UTC') if dev.last_heartbeat_at else t.dev_never }}</span></div>
+          <div>{{ t.dev_heartbeat }}: <span class="font-semibold text-slate-800 dark:text-slate-100">{{ (dev.last_heartbeat_at | vn_time('%H:%M (UTC+7)')) if dev.last_heartbeat_at else t.dev_never }}</span></div>
         </div>
 
         {% if not dev.is_revoked %}
         <div class="flex flex-wrap gap-2">
           <button onclick="sendUrgentCommand('{{ dev.id }}', 'lock_now')"
-                  class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
+                  {% if policy_payload and policy_payload.parent_pause_until %}disabled title="{{ t.pause_active_banner }}"{% endif %}
+                  class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold {% if policy_payload and policy_payload.parent_pause_until %}opacity-50 cursor-not-allowed{% endif %}">
             {{ t.dev_lock_now }}
           </button>
           <button onclick="sendUrgentCommand('{{ dev.id }}', 'unlock')"
@@ -235,7 +420,7 @@
         {% endif %}
       </div>
       {% else %}
-      <div class="md:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+      <div class="md:col-span-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
         {{ t.dev_empty.replace('{name}', selected_child.name) }}
       </div>
       {% endfor %}
@@ -248,38 +433,53 @@
   <div id="tab-policy" class="tab-panel hidden space-y-6">
     <form id="policy-form" class="space-y-6">
       <!-- Quotas & Offline Behavior -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-4">{{ t.pol_quotas_title }}</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t.pol_weekday_quota }}</label>
-            <input type="number" id="weekday_quota_min" min="1" max="1440"
-                   value="{{ (policy_payload.weekday_quota_sec / 60) | int }}"
-                   class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+            <div class="flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2">
+              <input type="number" id="weekday_quota_min" min="1" max="1440"
+                     value="{{ (policy_payload.weekday_quota_sec / 60) | int }}"
+                     class="w-full bg-transparent text-slate-900 dark:text-slate-100 text-sm focus:outline-none" />
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">{{ t.unit_min }}</span>
+            </div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t.pol_weekend_quota }}</label>
-            <input type="number" id="weekend_quota_min" min="1" max="1440"
-                   value="{{ (policy_payload.weekend_quota_sec / 60) | int }}"
-                   class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+            <div class="flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2">
+              <input type="number" id="weekend_quota_min" min="1" max="1440"
+                     value="{{ (policy_payload.weekend_quota_sec / 60) | int }}"
+                     class="w-full bg-transparent text-slate-900 dark:text-slate-100 text-sm focus:outline-none" />
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">{{ t.unit_min }}</span>
+            </div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t.pol_grace_period }}</label>
-            <input type="number" id="grace_period_sec" min="10" max="600"
-                   value="{{ policy_payload.grace_period_sec }}"
-                   class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+            <div class="flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2">
+              <input type="number" id="grace_period_sec" min="10" max="600"
+                     value="{{ policy_payload.grace_period_sec }}"
+                     class="w-full bg-transparent text-slate-900 dark:text-slate-100 text-sm focus:outline-none" />
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">{{ t.unit_sec }}</span>
+            </div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t.pol_idle_timeout }}</label>
-            <input type="number" id="idle_timeout_sec" min="60" max="3600"
-                   value="{{ policy_payload.idle_timeout_sec }}"
-                   class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+            <div class="flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2">
+              <input type="number" id="idle_timeout_sec" min="60" max="3600"
+                     value="{{ policy_payload.idle_timeout_sec }}"
+                     class="w-full bg-transparent text-slate-900 dark:text-slate-100 text-sm focus:outline-none" />
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">{{ t.unit_sec }}</span>
+            </div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t.pol_offline_days }}</label>
-            <input type="number" id="offline_expiry_days" min="1" max="30"
-                   value="{{ policy_payload.offline_expiry_days }}"
-                   class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+            <div class="flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2">
+              <input type="number" id="offline_expiry_days" min="1" max="30"
+                     value="{{ policy_payload.offline_expiry_days }}"
+                     class="w-full bg-transparent text-slate-900 dark:text-slate-100 text-sm focus:outline-none" />
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">{{ t.unit_day }}</span>
+            </div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t.pol_offline_mode }}</label>
@@ -292,7 +492,7 @@
       </div>
 
       <!-- 7x48 Weekly Schedule Matrix -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.pol_schedule_title }}</h2>
@@ -300,12 +500,20 @@
           </div>
           <div class="flex flex-wrap gap-2">
             <button type="button" onclick="applySchedulePreset('default')"
-                    class="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    class="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition">
               {{ t.pol_preset_default }}
             </button>
+            <button type="button" onclick="applySchedulePreset('after_school')"
+                    class="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition">
+              {% if lang == 'vi' %}Ngoài giờ học (17:00–21:30){% else %}After School (17:00–21:30){% endif %}
+            </button>
             <button type="button" onclick="applySchedulePreset('all')"
-                    class="px-3 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    class="px-3 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/40 hover:bg-emerald-100 dark:hover:bg-emerald-900 text-xs font-medium text-emerald-800 dark:text-emerald-300 transition">
               {{ t.pol_preset_all }}
+            </button>
+            <button type="button" onclick="applySchedulePreset('none')"
+                    class="px-3 py-1 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/30 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-xs font-medium text-rose-700 dark:text-rose-300 transition">
+              {% if lang == 'vi' %}Xóa hết{% else %}Clear all{% endif %}
             </button>
           </div>
         </div>
@@ -315,17 +523,24 @@
       </div>
 
       <!-- Website Filtering & SafeSearch (F2) -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.pol_web_title }}</h2>
             <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.pol_web_desc }}</p>
           </div>
-          <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
-            <input type="checkbox" id="safesearch_enabled" class="w-4 h-4 rounded text-indigo-600"
-                   {% if policy_payload.safesearch_enabled %}checked{% endif %} />
-            {{ t.pol_safesearch }}
-          </label>
+          <div class="flex flex-wrap items-center gap-4">
+            <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input type="checkbox" id="safesearch_enabled" class="w-4 h-4 rounded text-indigo-600"
+                     {% if policy_payload.safesearch_enabled %}checked{% endif %} />
+              {{ t.pol_safesearch }}
+            </label>
+            <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input type="checkbox" id="eye_break_enabled" class="w-4 h-4 rounded text-indigo-600"
+                     {% if policy_payload.eye_break_enabled is not defined or policy_payload.eye_break_enabled %}checked{% endif %} />
+              {{ t.pol_eye_break }}
+            </label>
+          </div>
         </div>
 
         <div>
@@ -336,7 +551,7 @@
               <input type="checkbox" name="blocked_categories" value="{{ cat }}"
                      {% if cat in policy_payload.blocked_categories %}checked{% endif %}
                      class="rounded text-indigo-600" />
-              <span>{{ cat }}</span>
+              <span>{{ t.get('cat_' + cat, cat.replace('_', ' ').title()) }}</span>
             </label>
             {% endfor %}
           </div>
@@ -357,7 +572,7 @@
       </div>
 
       <!-- Application Rules (Name + SHA-256) -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.pol_app_title }}</h2>
@@ -369,6 +584,21 @@
           </button>
         </div>
         <div id="app-rules-list" class="space-y-2"></div>
+      </div>
+
+      <!-- Per-Group App Budgets (F1 NEN CO) -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">{{ t.grp_title }}</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.grp_desc }}</p>
+          </div>
+          <button type="button" onclick="addAppGroupRow()"
+                  class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 self-start">
+            {{ t.grp_add }}
+          </button>
+        </div>
+        <div id="app-groups-list" class="space-y-2"></div>
       </div>
 
       <div class="flex justify-end">
@@ -384,9 +614,18 @@
   <!-- TAB 4: AUDIT LOG & PRIVACY WIPE                                     -->
   <!-- =================================================================== -->
   <div id="tab-audit" class="tab-panel hidden space-y-6">
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-      <h2 class="text-base font-bold text-slate-900 dark:text-slate-100 mb-1">{{ t.audit_title }}</h2>
-      <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">{{ t.audit_desc }}</p>
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ t.audit_title }}</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{{ t.audit_desc }}</p>
+        </div>
+        {% if audit_logs | length > 5 %}
+        <span class="text-xs text-slate-500 dark:text-slate-400">
+          {{ audit_logs | length }} {{ 'mục' if lang == 'vi' else 'entries' }}
+        </span>
+        {% endif %}
+      </div>
       <div class="overflow-x-auto">
         <table class="min-w-full text-sm text-left">
           <thead class="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs uppercase">
@@ -400,12 +639,12 @@
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
             {% for log in audit_logs %}
-            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-              <td class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ log.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60 {% if loop.index > 5 %}audit-extra-row hidden{% endif %}">
+              <td class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ log.timestamp | vn_time('%Y-%m-%d %H:%M:%S') }}</td>
               <td class="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">{{ log.actor_email }}</td>
               <td class="px-3 py-2 text-xs font-mono text-slate-600 dark:text-slate-300">{{ log.source_ip }}</td>
-              <td class="px-3 py-2"><span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-xs font-mono">{{ log.action }}</span></td>
-              <td class="px-3 py-2 text-xs text-slate-600 dark:text-slate-300 max-w-md truncate">{{ log.new_value_json or '-' }}</td>
+              <td class="px-3 py-2"><span class="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-xs font-medium whitespace-nowrap">{{ log.action | human_action(lang) }}</span></td>
+              <td class="px-3 py-2 text-xs text-slate-600 dark:text-slate-300 max-w-md">{{ log.action | human_audit_summary(log.new_value_json, lang) }}</td>
             </tr>
             {% else %}
             <tr>
@@ -414,6 +653,59 @@
             {% endfor %}
           </tbody>
         </table>
+      </div>
+      {% if audit_logs | length > 5 %}
+      <div class="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-center">
+        <button type="button" id="audit-toggle-btn" onclick="toggleAuditLogs()"
+                data-expanded="false"
+                data-total="{{ audit_logs | length }}"
+                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition">
+          <span id="audit-toggle-label">
+            {% if lang == 'vi' %}Xem tất cả ({{ audit_logs | length }}){% else %}Show all ({{ audit_logs | length }}){% endif %}
+          </span>
+          <svg id="audit-toggle-icon" class="w-3.5 h-3.5 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- TOTP Two-Factor Authentication (F5) -->
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 class="text-base font-bold text-slate-900 dark:text-slate-100">
+            {{ t.totp_title }}
+            <span class="ml-2 px-2 py-0.5 rounded-full text-xs font-semibold {% if totp_enabled %}bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300{% else %}bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400{% endif %}">
+              {{ t.totp_on if totp_enabled else t.totp_off }}
+            </span>
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t.totp_desc }}</p>
+        </div>
+        {% if totp_enabled %}
+        <div class="flex items-center gap-2">
+          <input id="totp-disable-code" type="text" maxlength="6" placeholder="123456"
+                 class="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono" />
+          <button onclick="disableTotp()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
+            {{ t.totp_disable_btn }}
+          </button>
+        </div>
+        {% else %}
+        <button onclick="startTotpSetup()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold self-start sm:self-auto">
+          {{ t.totp_setup_btn }}
+        </button>
+        {% endif %}
+      </div>
+      <div id="totp-setup-box" class="hidden p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+        <div class="font-semibold text-slate-700 dark:text-slate-200">{{ t.totp_secret_lbl }} <code id="totp-secret-val" class="text-indigo-600 dark:text-indigo-300 font-mono select-all"></code></div>
+        <div class="flex items-center gap-2 pt-1">
+          <input id="totp-verify-code" type="text" maxlength="6" placeholder="123456"
+                 class="w-32 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono" />
+          <button onclick="enableTotp()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
+            {{ t.totp_confirm_btn }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -431,12 +723,56 @@
       </button>
     </div>
   </div>
+
+  <!-- Floating Family Chat Bubble & Popup -->
+  <div id="family-chat-widget" class="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
+    <div id="family-chat-popup" class="hidden w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col">
+      <div class="flex items-center justify-between px-4 py-3 bg-indigo-600 text-white">
+        <div>
+          <h3 class="text-sm font-bold leading-tight">{{ t.chat_title }} — {{ selected_child.name }}</h3>
+          <p class="text-[11px] text-indigo-100 leading-tight mt-0.5">{{ t.chat_desc }}</p>
+        </div>
+        <button type="button" onclick="toggleFamilyChat(false)" class="p-1 rounded-lg hover:bg-indigo-500 text-white text-lg leading-none" aria-label="Close">×</button>
+      </div>
+      <div id="family-chat-box" class="h-72 overflow-y-auto bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 text-sm">
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_empty }}</p>
+      </div>
+      <form id="family-chat-form" class="flex gap-2 p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <input id="family-chat-input" type="text" maxlength="1000" required placeholder="{{ t.chat_placeholder }}"
+               class="flex-1 min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm" />
+        <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0">
+          {{ t.chat_send }}
+        </button>
+      </form>
+    </div>
+
+    <button type="button" onclick="toggleFamilyChat()"
+            class="relative flex items-center gap-2 px-4 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg border border-indigo-700/20 transition transform hover:scale-105">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+      </svg>
+      <span class="text-sm font-medium">{{ t.chat_title }}</span>
+      <span id="chat-unread-badge" class="hidden absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center shadow-sm">0</span>
+    </button>
+  </div>
+
+  <!-- Floating Unsaved Policy Changes Bar -->
+  <div id="policy-unsaved-bar" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-full bg-[#FAF8F5] dark:bg-slate-800 border border-indigo-200 dark:border-slate-600 shadow-lg text-sm">
+    <span class="flex items-center gap-2 text-slate-800 dark:text-slate-100 font-medium">
+      <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+      {% if lang == 'vi' %}Có thay đổi chính sách chưa lưu{% else %}Unsaved policy changes{% endif %}
+    </span>
+    <button type="button" onclick="document.getElementById('policy-form')?.requestSubmit()"
+            class="px-3.5 py-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">
+      {{ t.pol_save }}
+    </button>
+  </div>
   {% endif %}
 </div>
 
 <!-- Add Child Modal -->
 <div id="add-child-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
-  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl">
+  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-6 shadow-xl">
     <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100 mb-4">{{ t.modal_add_child_title }}</h2>
     <form id="add-child-form" class="space-y-3">
       <div>
@@ -456,7 +792,20 @@
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t.modal_child_pass }}</label>
-        <input id="new_child_pass" type="password" minlength="10" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm" />
+        <div class="relative">
+          <input id="new_child_pass" type="password" minlength="10" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 pl-3 pr-10 py-2 text-sm" />
+          <button type="button" onclick="toggleChildPassVisibility(this)"
+                  class="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label="Toggle password visibility">
+            <svg class="w-4 h-4 eye-open" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+            </svg>
+            <svg class="w-4 h-4 eye-closed hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+            </svg>
+          </button>
+        </div>
       </div>
       <div class="flex justify-end gap-2 pt-3">
         <button type="button" onclick="document.getElementById('add-child-modal').classList.add('hidden')"
@@ -478,29 +827,53 @@ const SELECTED_CHILD_ID = {{ selected_child.id if selected_child else 'null' }};
 const CHART_DATA = {{ summary.daily_chart | tojson if summary else '[]' }};
 let SCHEDULE_MATRIX = {{ policy_payload.weekly_schedule | tojson if policy_payload else '[]' }};
 let APP_RULES = {{ policy_payload.app_rules | tojson if policy_payload else '[]' }};
+let APP_GROUP_BUDGETS = {{ policy_payload.app_group_budgets | tojson if policy_payload and policy_payload.app_group_budgets is defined else '[]' }};
 let usageChartInstance = null;
+
+function toggleAuditLogs() {
+  const btn = document.getElementById("audit-toggle-btn");
+  const label = document.getElementById("audit-toggle-label");
+  const icon = document.getElementById("audit-toggle-icon");
+  if (!btn) return;
+  const expanded = btn.dataset.expanded === "true";
+  const next = !expanded;
+  btn.dataset.expanded = next ? "true" : "false";
+  document.querySelectorAll(".audit-extra-row").forEach(row => {
+    row.classList.toggle("hidden", !next);
+  });
+  if (icon) {
+    icon.classList.toggle("rotate-180", next);
+  }
+  const isVi = document.documentElement.lang === "vi";
+  const total = btn.dataset.total || "";
+  if (label) {
+    label.textContent = next
+      ? (isVi ? "Thu gọn" : "Show less")
+      : (isVi ? `Xem tất cả (${total})` : `Show all (${total})`);
+  }
+}
 
 function switchTab(name) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
   document.querySelectorAll(".tab-btn").forEach(b => {
-    b.classList.remove("bg-indigo-600", "text-white");
-    b.classList.add("text-slate-600", "dark:text-slate-300");
+    b.classList.remove("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm", "font-semibold");
+    b.classList.add("text-slate-600", "dark:text-slate-400", "font-medium");
   });
   const panel = document.getElementById("tab-" + name);
   const btn = document.getElementById("tab-btn-" + name);
   if (panel) panel.classList.remove("hidden");
   if (btn) {
-    btn.classList.add("bg-indigo-600", "text-white");
-    btn.classList.remove("text-slate-600", "dark:text-slate-300");
+    btn.classList.add("bg-white", "dark:bg-slate-900", "text-slate-900", "dark:text-slate-100", "shadow-sm", "font-semibold");
+    btn.classList.remove("text-slate-600", "dark:text-slate-400", "font-medium");
   }
 }
 
 function getChartThemeColors() {
   const dark = document.documentElement.classList.contains("dark");
   return {
-    tick: dark ? "#cbd5e1" : "#475569",
-    grid: dark ? "rgba(148, 163, 184, 0.15)" : "rgba(148, 163, 184, 0.25)",
-    bar: dark ? "#6366f1" : "#4f46e5",
+    tick: dark ? "#C6BFB5" : "#6E675F",
+    grid: dark ? "rgba(156, 148, 138, 0.14)" : "rgba(110, 103, 95, 0.12)",
+    bar: dark ? "#A6896E" : "#6D543E",
   };
 }
 
@@ -546,10 +919,14 @@ const DAY_NAMES = (window.KIDGATE_I18N && Array.isArray(window.KIDGATE_I18N.days
   ? window.KIDGATE_I18N.days
   : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+let isDraggingSchedule = false;
+let dragTargetState = 1;
+document.addEventListener("mouseup", () => { isDraggingSchedule = false; });
+
 function renderScheduleGrid() {
   const container = document.getElementById("schedule-grid");
   if (!container || SCHEDULE_MATRIX.length !== 7) return;
-  let html = '<div class="grid grid-cols-[44px_repeat(48,minmax(12px,1fr))] gap-[2px] items-center text-[10px]">';
+  let html = '<div class="grid grid-cols-[44px_repeat(48,minmax(12px,1fr))] gap-[2px] items-center text-[10px]" onmouseleave="isDraggingSchedule=false">';
   html += '<div></div>';
   for (let h = 0; h < 24; h++) {
     html += `<div class="col-span-2 text-center text-slate-400 dark:text-slate-500">${String(h).padStart(2, "0")}</div>`;
@@ -563,28 +940,88 @@ function renderScheduleGrid() {
         : "bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600";
       const hh = String(Math.floor(s / 2)).padStart(2, "0");
       const mm = s % 2 === 0 ? "00" : "30";
-      html += `<button type="button" title="${DAY_NAMES[d]} ${hh}:${mm}"
-                onclick="toggleSlot(${d}, ${s})"
-                class="schedule-cell h-5 rounded-sm ${cls}"></button>`;
+      html += `<button type="button" id="sched-cell-${d}-${s}" title="${DAY_NAMES[d]} ${hh}:${mm}"
+                onmousedown="startScheduleDrag(${d}, ${s}, event)"
+                onmouseenter="continueScheduleDrag(${d}, ${s})"
+                class="schedule-cell h-5 rounded-sm ${cls} cursor-crosshair"></button>`;
     }
   }
   html += "</div>";
   container.innerHTML = html;
 }
 
+function setSlot(d, s, val) {
+  if (SCHEDULE_MATRIX[d][s] === val) return;
+  SCHEDULE_MATRIX[d][s] = val;
+  const cell = document.getElementById(`sched-cell-${d}-${s}`);
+  if (cell) {
+    cell.className = "schedule-cell h-5 rounded-sm cursor-crosshair " + (
+      val === 1
+        ? "bg-emerald-500 hover:bg-emerald-600"
+        : "bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600"
+    );
+  }
+  markPolicyDirty(true);
+}
+
+function startScheduleDrag(d, s, ev) {
+  if (ev) ev.preventDefault();
+  dragTargetState = SCHEDULE_MATRIX[d][s] === 1 ? 0 : 1;
+  isDraggingSchedule = true;
+  setSlot(d, s, dragTargetState);
+}
+
+function continueScheduleDrag(d, s) {
+  if (!isDraggingSchedule) return;
+  setSlot(d, s, dragTargetState);
+}
+
 function toggleSlot(d, s) {
-  SCHEDULE_MATRIX[d][s] = SCHEDULE_MATRIX[d][s] === 1 ? 0 : 1;
-  renderScheduleGrid();
+  setSlot(d, s, SCHEDULE_MATRIX[d][s] === 1 ? 0 : 1);
 }
 
 function applySchedulePreset(kind) {
-  SCHEDULE_MATRIX = Array.from({ length: 7 }, () =>
-    Array.from({ length: 48 }, (_, s) => (kind === "all" || (s >= 14 && s < 42) ? 1 : 0))
+  SCHEDULE_MATRIX = Array.from({ length: 7 }, (_, d) =>
+    Array.from({ length: 48 }, (_, s) => {
+      if (kind === "all") return 1;
+      if (kind === "none") return 0;
+      if (kind === "after_school") {
+        return d >= 5 ? (s >= 14 && s < 43 ? 1 : 0) : (s >= 34 && s < 43 ? 1 : 0);
+      }
+      return s >= 14 && s < 42 ? 1 : 0;
+    })
   );
   renderScheduleGrid();
+  markPolicyDirty(true);
 }
 
 // Render SHA-256 App Rules editor
+async function computeExeSha256(idx, inputEl) {
+  const file = inputEl.files && inputEl.files[0];
+  if (!file) return;
+  if (!window.crypto || !window.crypto.subtle) {
+    showToast(tr("pol_sha_unsupported"), "error");
+    return;
+  }
+  try {
+    const buf = await file.arrayBuffer();
+    const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+    const hex = Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (!APP_RULES[idx].name || !APP_RULES[idx].name.trim()) {
+      APP_RULES[idx].name = file.name;
+    }
+    APP_RULES[idx].sha256 = hex;
+    renderAppRules();
+    showToast(`${tr("pol_sha_computed")} ${file.name}`, "success");
+  } catch (err) {
+    showToast(err.message || "Error hashing file", "error");
+  } finally {
+    inputEl.value = "";
+  }
+}
+
 function renderAppRules() {
   const list = document.getElementById("app-rules-list");
   if (!list) return;
@@ -594,18 +1031,24 @@ function renderAppRules() {
   }
   list.innerHTML = APP_RULES.map((r, idx) => `
     <div class="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 items-center">
-      <input value="${r.name || ''}" onchange="APP_RULES[${idx}].name=this.value" placeholder="notepad.exe"
+      <input value="${r.name || ''}" oninput="APP_RULES[${idx}].name=this.value; markPolicyDirty(true);" placeholder="notepad.exe"
              class="md:col-span-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs" />
-      <input value="${r.sha256 || ''}" onchange="APP_RULES[${idx}].sha256=this.value" placeholder="${tr('pol_rule_sha_ph')}"
-             class="md:col-span-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs font-mono" />
-      <select onchange="APP_RULES[${idx}].action=this.value"
+      <div class="md:col-span-4 flex items-center gap-1.5 min-w-0">
+        <input value="${r.sha256 || ''}" oninput="APP_RULES[${idx}].sha256=this.value; markPolicyDirty(true);" placeholder="${tr('pol_rule_sha_ph')}"
+               class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs font-mono" />
+        <label class="shrink-0 cursor-pointer px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200 dark:border-indigo-700 whitespace-nowrap">
+          ${tr('pol_pick_exe')}
+          <input type="file" accept=".exe,.bat,.cmd,.msi" class="hidden" onchange="computeExeSha256(${idx}, this)" />
+        </label>
+      </div>
+      <select onchange="APP_RULES[${idx}].action=this.value; markPolicyDirty(true);"
               class="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs">
         <option value="block" ${r.action === 'block' ? 'selected' : ''}>${tr('pol_rule_block')}</option>
         <option value="allow" ${r.action === 'allow' ? 'selected' : ''}>${tr('pol_rule_allow')}</option>
       </select>
-      <input value="${r.reason || ''}" onchange="APP_RULES[${idx}].reason=this.value" placeholder="${tr('pol_rule_reason_ph')}"
+      <input value="${r.reason || ''}" oninput="APP_RULES[${idx}].reason=this.value; markPolicyDirty(true);" placeholder="${tr('pol_rule_reason_ph')}"
              class="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs" />
-      <button type="button" onclick="APP_RULES.splice(${idx}, 1); renderAppRules();"
+      <button type="button" onclick="APP_RULES.splice(${idx}, 1); renderAppRules(); markPolicyDirty(true);"
               class="md:col-span-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">${tr('pol_rule_remove')}</button>
     </div>
   `).join("");
@@ -614,21 +1057,101 @@ function renderAppRules() {
 function addAppRuleRow() {
   APP_RULES.push({ name: "", sha256: "", action: "block", reason: "Blocked by family policy" });
   renderAppRules();
+  markPolicyDirty(true);
+}
+
+async function addGroupExeSha256(idx, inputEl) {
+  const files = Array.from(inputEl.files || []);
+  if (files.length === 0) return;
+  if (!window.crypto || !window.crypto.subtle) {
+    showToast(tr("pol_sha_unsupported"), "error");
+    return;
+  }
+  try {
+    const apps = new Set((APP_GROUP_BUDGETS[idx].apps || []).map(s => s.trim().toLowerCase()).filter(Boolean));
+    const hashes = new Set((APP_GROUP_BUDGETS[idx].app_hashes || []).map(s => s.trim().toLowerCase()).filter(Boolean));
+    for (const file of files) {
+      const buf = await file.arrayBuffer();
+      const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+      const hex = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("");
+      apps.add(file.name.toLowerCase());
+      hashes.add(hex);
+    }
+    APP_GROUP_BUDGETS[idx].apps = Array.from(apps);
+    APP_GROUP_BUDGETS[idx].app_hashes = Array.from(hashes);
+    renderAppGroups();
+    showToast(`${tr("pol_sha_computed")} ${files.map(f => f.name).join(", ")}`, "success");
+  } catch (err) {
+    showToast(err.message || "Error hashing file", "error");
+  } finally {
+    inputEl.value = "";
+  }
+}
+
+function renderAppGroups() {
+  const list = document.getElementById("app-groups-list");
+  if (!list) return;
+  if (APP_GROUP_BUDGETS.length === 0) {
+    list.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400">${tr("grp_empty")}</p>`;
+    return;
+  }
+  list.innerHTML = APP_GROUP_BUDGETS.map((g, idx) => {
+    const hashCount = (g.app_hashes || []).length;
+    return `
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 items-center">
+      <input value="${g.name || ''}" onchange="APP_GROUP_BUDGETS[${idx}].name=this.value" placeholder="${tr('grp_name_ph')}"
+             class="md:col-span-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs" />
+      <div class="md:col-span-6 flex items-center gap-1.5 min-w-0">
+        <input value="${(g.apps || []).join(', ')}" onchange="APP_GROUP_BUDGETS[${idx}].apps=this.value.split(',').map(s=>s.trim()).filter(Boolean)" placeholder="${tr('grp_apps_ph')}"
+               class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono" />
+        ${hashCount > 0 ? `<span class="shrink-0 px-2 py-1 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">${hashCount} SHA-256</span>` : ''}
+        <label class="shrink-0 cursor-pointer px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200 dark:border-indigo-700 whitespace-nowrap">
+          ${tr('pol_pick_exe')}
+          <input type="file" accept=".exe,.bat,.cmd,.msi" multiple class="hidden" onchange="addGroupExeSha256(${idx}, this)" />
+        </label>
+      </div>
+      <div class="md:col-span-2 flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5">
+        <input type="number" min="0" max="1440" value="${Math.round((g.daily_limit_sec || 0) / 60)}"
+               onchange="APP_GROUP_BUDGETS[${idx}].daily_limit_sec=(parseInt(this.value,10)||0)*60" placeholder="${tr('grp_limit_ph')}"
+               class="w-full min-w-0 bg-transparent text-xs focus:outline-none" />
+        <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">${tr('unit_min_day')}</span>
+      </div>
+      <button type="button" onclick="APP_GROUP_BUDGETS.splice(${idx}, 1); renderAppGroups(); markPolicyDirty(true);"
+              class="md:col-span-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">${tr('pol_rule_remove')}</button>
+    </div>
+  `;
+  }).join("");
+}
+
+function addAppGroupRow() {
+  APP_GROUP_BUDGETS.push({ name: "", apps: [], app_hashes: [], daily_limit_sec: 2700 });
+  renderAppGroups();
+  markPolicyDirty(true);
 }
 
 renderScheduleGrid();
 renderAppRules();
+renderAppGroups();
+
+let policyDirty = false;
+function markPolicyDirty(dirty = true) {
+  policyDirty = Boolean(dirty);
+  const bar = document.getElementById("policy-unsaved-bar");
+  if (bar) bar.classList.toggle("hidden", !policyDirty);
+}
 
 // Policy Save Handler
 const policyForm = document.getElementById("policy-form");
 if (policyForm) {
+  policyForm.addEventListener("input", () => markPolicyDirty(true));
+  policyForm.addEventListener("change", () => markPolicyDirty(true));
   policyForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const blockedCategories = Array.from(document.querySelectorAll('input[name="blocked_categories"]:checked'))
       .map(cb => cb.value);
     const blockedDomains = document.getElementById("blocked_domains").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     const allowedDomains = document.getElementById("allowed_domains").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const cleanRules = APP_RULES.filter(r => r.name && r.name.trim());
+    const cleanRules = APP_RULES.filter(r => (r.name && r.name.trim()) || (r.sha256 && r.sha256.trim()));
 
     const payload = {
       weekday_quota_sec: parseInt(document.getElementById("weekday_quota_min").value, 10) * 60,
@@ -638,11 +1161,13 @@ if (policyForm) {
       offline_expiry_days: parseInt(document.getElementById("offline_expiry_days").value, 10),
       offline_expiry_mode: document.getElementById("offline_expiry_mode").value,
       safesearch_enabled: document.getElementById("safesearch_enabled").checked,
+      eye_break_enabled: document.getElementById("eye_break_enabled").checked,
       weekly_schedule: SCHEDULE_MATRIX,
       blocked_categories: blockedCategories,
       blocked_domains: blockedDomains,
       allowed_domains: allowedDomains,
       app_rules: cleanRules,
+      app_group_budgets: APP_GROUP_BUDGETS.filter(g => g.name && g.name.trim() && ((g.apps || []).length > 0 || (g.app_hashes || []).length > 0)),
     };
 
     try {
@@ -650,12 +1175,24 @@ if (policyForm) {
         method: "PUT",
         body: JSON.stringify(payload),
       });
+      markPolicyDirty(false);
       showToast(tr("toast_policy_saved", { version: res.policy_version }), "success");
       setTimeout(() => window.location.reload(), 900);
     } catch (err) {
       showToast(err.message, "error");
     }
   });
+}
+
+async function toggleParentPause(childId, resume) {
+  try {
+    const endpoint = resume ? `/policy/${childId}/resume` : `/policy/${childId}/pause?hours=2`;
+    await apiFetch(endpoint, { method: "POST" });
+    showToast(tr(resume ? "resume_toast_ok" : "pause_toast_ok"), "success");
+    setTimeout(() => window.location.reload(), 700);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 }
 
 async function generatePairingCode(childId) {
@@ -673,13 +1210,20 @@ async function generatePairingCode(childId) {
   }
 }
 
+async function quickToggleDeviceLock(deviceId, commandType) {
+  await sendUrgentCommand(deviceId, commandType);
+  setTimeout(() => window.location.reload(), 650);
+}
+
 async function sendUrgentCommand(deviceId, commandType) {
   try {
     await apiFetch("/commands", {
       method: "POST",
       body: JSON.stringify({ device_id: deviceId, command_type: commandType }),
     });
-    showToast(tr("toast_cmd_sent", { cmd: commandType }), "success");
+    const knownCmds = ["lock_now", "unlock", "add_15_mins"];
+    const msgKey = knownCmds.includes(commandType) ? `toast_cmd_${commandType}` : "toast_cmd_sent";
+    showToast(tr(msgKey), "success");
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -720,6 +1264,273 @@ async function wipeChildData(childId, childName) {
   }
 }
 
+const rewardTaskForm = document.getElementById("reward-task-form");
+if (rewardTaskForm) {
+  rewardTaskForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = document.getElementById("task_title_input").value.trim();
+    const reward_minutes = parseInt(document.getElementById("task_minutes_input").value, 10) || 15;
+    try {
+      await apiFetch("/commands/tasks", {
+        method: "POST",
+        body: JSON.stringify({ child_id: SELECTED_CHILD_ID, title, reward_minutes }),
+      });
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+}
+
+async function decideRewardTask(taskId, decision) {
+  try {
+    await apiFetch(`/commands/tasks/${taskId}/decide`, {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    });
+    window.location.reload();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+function toggleChildPassVisibility(btn) {
+  const inp = document.getElementById("new_child_pass");
+  if (!inp) return;
+  const show = inp.type === "password";
+  inp.type = show ? "text" : "password";
+  btn.querySelector(".eye-open")?.classList.toggle("hidden", show);
+  btn.querySelector(".eye-closed")?.classList.toggle("hidden", !show);
+}
+
+async function deleteRewardTask(taskId) {
+  try {
+    await apiFetch(`/commands/tasks/${taskId}`, {
+      method: "DELETE",
+    });
+    window.location.reload();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+let lastSnapshotId = 0;
+
+function toggleSnapshotPreview(show) {
+  const previewBox = document.getElementById("snap-preview-box");
+  const showBtn = document.getElementById("snap-show-btn");
+  if (!previewBox) return;
+  previewBox.classList.toggle("hidden", !show);
+  if (showBtn && lastSnapshotId !== null) {
+    showBtn.classList.toggle("hidden", show);
+  }
+}
+
+function renderSnapshotData(snap, autoExpand = true) {
+  const previewBox = document.getElementById("snap-preview-box");
+  const showBtn = document.getElementById("snap-show-btn");
+  const img = document.getElementById("snap-img");
+  const timeLbl = document.getElementById("snap-time-lbl");
+  if (!snap || !img || !previewBox) return;
+  lastSnapshotId = snap.id;
+  img.src = snap.image_b64;
+  const tStr = new Date(snap.created_at).toLocaleString();
+  timeLbl.textContent = `${tr("snap_captured_at")}: ${tStr}`;
+  if (autoExpand) {
+    previewBox.classList.remove("hidden");
+    if (showBtn) showBtn.classList.add("hidden");
+  } else {
+    previewBox.classList.add("hidden");
+    if (showBtn) showBtn.classList.remove("hidden");
+  }
+}
+
+async function loadLatestSnapshot() {
+  if (!SELECTED_CHILD_ID) return;
+  try {
+    const res = await apiFetch(`/commands/snapshot/${SELECTED_CHILD_ID}/latest`);
+    if (res && res.snapshot) {
+      renderSnapshotData(res.snapshot, false);
+    }
+  } catch (_) {}
+}
+
+async function requestChildSnapshot() {
+  if (!SELECTED_CHILD_ID) return;
+  const btn = document.getElementById("snap-btn");
+  const statusEl = document.getElementById("snap-status");
+  const prevId = lastSnapshotId;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = tr("snap_loading");
+    statusEl.classList.remove("hidden");
+  }
+  try {
+    await apiFetch(`/commands/snapshot/${SELECTED_CHILD_ID}`, { method: "POST" });
+    let attempts = 0;
+    const timer = setInterval(async () => {
+      attempts += 1;
+      try {
+        const res = await apiFetch(`/commands/snapshot/${SELECTED_CHILD_ID}/latest`);
+        if (res && res.snapshot && res.snapshot.id > prevId) {
+          clearInterval(timer);
+          renderSnapshotData(res.snapshot);
+          if (statusEl) statusEl.classList.add("hidden");
+          if (btn) btn.disabled = false;
+          return;
+        }
+      } catch (_) {}
+      if (attempts >= 12) {
+        clearInterval(timer);
+        if (statusEl) statusEl.textContent = tr("snap_timeout");
+        if (btn) btn.disabled = false;
+      }
+    }, 1200);
+  } catch (err) {
+    if (statusEl) statusEl.classList.add("hidden");
+    if (btn) btn.disabled = false;
+    showToast(err.message, "error");
+  }
+}
+
+loadLatestSnapshot();
+
+function escapeHtmlChat(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderFamilyChat(messages) {
+  const box = document.getElementById("family-chat-box");
+  if (!box) return;
+  if (!messages || messages.length === 0) {
+    box.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400">${tr("chat_empty")}</p>`;
+    return;
+  }
+  const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.innerHTML = messages.map(m => {
+    const isParent = m.sender_role === "parent";
+    const tStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `
+      <div class="flex flex-col ${isParent ? "items-end" : "items-start"}">
+        <span class="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">${escapeHtmlChat(m.sender_name)} • ${tStr}</span>
+        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm ${isParent ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">
+          ${escapeHtmlChat(m.content)}
+        </div>
+      </div>
+    `;
+  }).join("");
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+const CHAT_READ_KEY = `kidgate_last_read_chat_${SELECTED_CHILD_ID}`;
+let lastSeenChatId = parseInt(localStorage.getItem(CHAT_READ_KEY) || "0", 10) || 0;
+
+function toggleFamilyChat(forceState) {
+  const popup = document.getElementById("family-chat-popup");
+  const badge = document.getElementById("chat-unread-badge");
+  if (!popup) return;
+  const shouldOpen = typeof forceState === "boolean" ? forceState : popup.classList.contains("hidden");
+  popup.classList.toggle("hidden", !shouldOpen);
+  if (shouldOpen) {
+    if (badge) {
+      badge.textContent = "0";
+      badge.classList.add("hidden");
+    }
+    if (lastSeenChatId > 0) localStorage.setItem(CHAT_READ_KEY, String(lastSeenChatId));
+    const box = document.getElementById("family-chat-box");
+    if (box) box.scrollTop = box.scrollHeight;
+    const inp = document.getElementById("family-chat-input");
+    if (inp) inp.focus();
+  }
+}
+
+async function loadFamilyChat() {
+  if (!SELECTED_CHILD_ID) return;
+  try {
+    const msgs = await apiFetch(`/commands/chat/${SELECTED_CHILD_ID}`);
+    renderFamilyChat(msgs);
+    if (msgs && msgs.length > 0) {
+      const latest = msgs[msgs.length - 1];
+      const popup = document.getElementById("family-chat-popup");
+      const badge = document.getElementById("chat-unread-badge");
+      const isOpen = popup && !popup.classList.contains("hidden");
+      if (isOpen) {
+        lastSeenChatId = latest.id;
+        localStorage.setItem(CHAT_READ_KEY, String(latest.id));
+        if (badge) badge.classList.add("hidden");
+      } else {
+        const storedReadId = parseInt(localStorage.getItem(CHAT_READ_KEY) || "0", 10) || 0;
+        const unreadCount = msgs.filter(m => m.id > storedReadId && m.sender_role === "child").length;
+        if (badge) {
+          if (unreadCount > 0) {
+            badge.textContent = unreadCount > 9 ? "9+" : String(unreadCount);
+            badge.classList.remove("hidden");
+          } else {
+            badge.classList.add("hidden");
+          }
+        }
+        lastSeenChatId = latest.id;
+      }
+    }
+  } catch (_) {}
+}
+
+const chatForm = document.getElementById("family-chat-form");
+if (chatForm) {
+  chatForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById("family-chat-input");
+    const content = inp.value.trim();
+    if (!content) return;
+    inp.value = "";
+    try {
+      await apiFetch(`/commands/chat/${SELECTED_CHILD_ID}`, {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      });
+      await loadFamilyChat();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+  loadFamilyChat();
+  setInterval(loadFamilyChat, 4000);
+}
+
+async function startTotpSetup() {
+  try {
+    const res = await apiFetch("/auth/totp/setup", { method: "POST" });
+    document.getElementById("totp-secret-val").textContent = res.secret;
+    document.getElementById("totp-setup-box").classList.remove("hidden");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function enableTotp() {
+  const code = document.getElementById("totp-verify-code").value.trim();
+  try {
+    await apiFetch("/auth/totp/enable", { method: "POST", body: JSON.stringify({ code }) });
+    window.location.reload();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function disableTotp() {
+  const code = document.getElementById("totp-disable-code").value.trim();
+  try {
+    await apiFetch("/auth/totp/disable", { method: "POST", body: JSON.stringify({ code }) });
+    window.location.reload();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
 // Add Child Form
 const addChildForm = document.getElementById("add-child-form");
 if (addChildForm) {
@@ -746,3 +1557,4 @@ if (addChildForm) {
 }
 </script>
 {% endblock %}
+
