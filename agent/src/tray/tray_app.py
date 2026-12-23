@@ -85,6 +85,7 @@ from agent.src.storage.repository import AgentRepository
 from agent.src.tray.i18n import load_tray_language, save_tray_language, translate_notification, tray_t
 
 logger = logging.getLogger("ogk.tray")
+CHAT_MAX_LENGTH = 500
 
 
 def _create_tray_icon_image(has_unread: bool = False) -> Image.Image:
@@ -256,10 +257,47 @@ class OGKTrayApp:
                 fg="#475569",
             ).pack(side=tk.TOP, fill=tk.X, padx=12, pady=(0, 6))
 
-            bottom = tk.Frame(win, bg="#f8fafc")
-            bottom.pack(side=tk.BOTTOM, fill=tk.X, padx=12, pady=(4, 12))
+            bottom_wrap = tk.Frame(win, bg="#f8fafc")
+            bottom_wrap.pack(side=tk.BOTTOM, fill=tk.X, padx=12, pady=(4, 10))
 
-            entry = tk.Entry(bottom, font=("Segoe UI", 10))
+            bottom = tk.Frame(bottom_wrap, bg="#f8fafc")
+            bottom.pack(side=tk.TOP, fill=tk.X)
+
+            meta_row = tk.Frame(bottom_wrap, bg="#f8fafc")
+            meta_row.pack(side=tk.TOP, fill=tk.X, pady=(4, 0))
+
+            tk.Label(
+                meta_row,
+                text=self._t("chat_limit_hint", max=CHAT_MAX_LENGTH),
+                font=("Segoe UI", 8),
+                bg="#f8fafc",
+                fg="#64748b",
+            ).pack(side=tk.LEFT)
+
+            counter_lbl = tk.Label(
+                meta_row,
+                text=f"0 / {CHAT_MAX_LENGTH}",
+                font=("Segoe UI", 8),
+                bg="#f8fafc",
+                fg="#64748b",
+            )
+            counter_lbl.pack(side=tk.RIGHT)
+
+            entry_var = tk.StringVar()
+
+            def _on_entry_change(*_args: object) -> None:
+                val = entry_var.get()
+                if len(val) > CHAT_MAX_LENGTH:
+                    entry_var.set(val[:CHAT_MAX_LENGTH])
+                    val = entry_var.get()
+                length = len(val)
+                counter_lbl.configure(
+                    text=f"{length} / {CHAT_MAX_LENGTH}",
+                    fg="#dc2626" if length >= CHAT_MAX_LENGTH else ("#d97706" if length >= int(CHAT_MAX_LENGTH * 0.85) else "#64748b"),
+                )
+
+            entry_var.trace_add("write", _on_entry_change)
+            entry = tk.Entry(bottom, textvariable=entry_var, font=("Segoe UI", 10))
             entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5)
 
             box = scrolledtext.ScrolledText(
@@ -297,15 +335,19 @@ class OGKTrayApp:
             _render_msgs(data.get("messages", []))
 
             def _send(_event=None) -> None:
-                text = entry.get().strip()
+                text = entry_var.get().strip()
                 if not text:
                     return
-                entry.delete(0, tk.END)
+                if len(text) > CHAT_MAX_LENGTH:
+                    self._show_popup(self._t("err_title"), self._t("chat_too_long", max=CHAT_MAX_LENGTH), "warning")
+                    return
+                send_btn.configure(state=tk.DISABLED)
 
                 def _post() -> None:
                     try:
                         res = self._ipc_post("/ipc/chat", {"content": text})
                         if res.get("status") == "ok":
+                            win.after(0, lambda: entry_var.set(""))
                             refreshed = self._ipc_get("/ipc/chat")
                             win.after(0, lambda: _render_msgs(refreshed.get("messages", [])))
                         else:
@@ -313,6 +355,9 @@ class OGKTrayApp:
                             self._show_popup(self._t("err_title"), self._t("chat_err", err=err), "error")
                     except Exception as exc:
                         self._show_popup(self._t("err_title"), self._t("chat_err", err=exc), "error")
+                    finally:
+                        if not closed_flag["closed"]:
+                            win.after(0, lambda: send_btn.configure(state=tk.NORMAL))
 
                 threading.Thread(target=_post, daemon=True).start()
 
@@ -646,11 +691,36 @@ class OGKTrayApp:
 
     def _poll_loop(self) -> None:
         hb_counter = 0
+        tasks_poll_inflight = threading.Lock()
+
+        def _refresh_tasks_bg() -> None:
+            if not tasks_poll_inflight.acquire(blocking=False):
+                return
+            try:
+                tasks_data = self._ipc_get("/ipc/tasks")
+                tasks_list = tasks_data.get("tasks", [])
+                self._pending_tasks_count = sum(
+                    1 for t in tasks_list if str(t.get("status", "")).upper() == "PENDING"
+                )
+            except Exception:
+                pass
+            finally:
+                tasks_poll_inflight.release()
+
         while not self._stop_event.is_set():
             try:
                 prev_unread = self._unread_chat_count
                 prev_pending = self._pending_tasks_count
                 prev_remaining = self._remaining_text
+
+                # Poll /ipc/status FIRST so enforce_lock triggers immediately without waiting on server tasks
+                st = self._ipc_get("/ipc/status")
+                rem_sec = int(st.get("remaining_seconds", st.get("remaining_sec", 0)))
+                self._last_rem_min = round(rem_sec / 60, 1)
+                self._last_online = bool(st.get("online"))
+                if st.get("enforce_lock") and not is_workstation_locked():
+                    lock_windows_workstation()
+
                 if hb_counter % 10 == 0:
                     self._ipc_post(
                         "/ipc/tray-heartbeat",
@@ -659,23 +729,9 @@ class OGKTrayApp:
                             "foreground_app": get_foreground_process_name() or "",
                         },
                     )
-                if hb_counter % 20 == 0:
-                    try:
-                        tasks_data = self._ipc_get("/ipc/tasks")
-                        tasks_list = tasks_data.get("tasks", [])
-                        self._pending_tasks_count = sum(
-                            1 for t in tasks_list if str(t.get("status", "")).upper() == "PENDING"
-                        )
-                    except Exception:
-                        pass
+                if hb_counter % 20 == 5:
+                    threading.Thread(target=_refresh_tasks_bg, name="ogk-tray-tasks", daemon=True).start()
                 hb_counter += 1
-
-                st = self._ipc_get("/ipc/status")
-                rem_sec = int(st.get("remaining_seconds", st.get("remaining_sec", 0)))
-                self._last_rem_min = round(rem_sec / 60, 1)
-                self._last_online = bool(st.get("online"))
-                if st.get("enforce_lock") and not is_workstation_locked():
-                    lock_windows_workstation()
                 unread = int(st.get("unread_chat_count", 0))
                 self._unread_chat_count = unread
                 has_unread = unread > 0 or self._pending_tasks_count > 0
@@ -784,7 +840,29 @@ def _read_ipc_token_readonly(db_path: Path) -> str | None:
     return None
 
 
+def _acquire_tray_singleton_mutex():
+    """Ensure at most one KidGate Tray instance runs per interactive user session."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, False, "Local\\KidGateTraySingleton")
+        if handle and ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return False
+        return handle
+    except Exception:
+        return None
+
+
 def main() -> None:
+    singleton = _acquire_tray_singleton_mutex()
+    if singleton is False:
+        return
     cfg = AgentConfig.from_env()
     ipc_token = _read_ipc_token_readonly(cfg.db_path)
     if ipc_token is None:

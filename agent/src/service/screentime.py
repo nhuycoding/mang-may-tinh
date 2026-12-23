@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -32,6 +33,74 @@ def get_windows_idle_seconds() -> float:
     return 0.0
 
 
+def _get_active_console_session_state() -> tuple[int | None, int | None]:
+    """Return `(session_id, WTSConnectState)` for the physical console session on Windows."""
+    if sys.platform != "win32":
+        return None, None
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
+        kernel32.WTSGetActiveConsoleSessionId.restype = ctypes.c_uint32
+        sid = int(kernel32.WTSGetActiveConsoleSessionId())
+        if sid in (0, 0xFFFFFFFF):
+            return None, None
+        wtsapi32.WTSQuerySessionInformationW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        wtsapi32.WTSQuerySessionInformationW.restype = ctypes.c_bool
+        wtsapi32.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        wtsapi32.WTSFreeMemory.restype = None
+
+        buf = ctypes.c_void_p()
+        byte_count = ctypes.c_uint32(0)
+        WTSConnectState = 8
+        ok = wtsapi32.WTSQuerySessionInformationW(
+            None, sid, WTSConnectState, ctypes.byref(buf), ctypes.byref(byte_count)
+        )
+        if not ok or not buf.value:
+            return sid, None
+        try:
+            state = ctypes.c_int.from_address(buf.value).value
+            return sid, state
+        finally:
+            wtsapi32.WTSFreeMemory(buf)
+    except Exception:
+        return None, None
+
+
+def _disconnect_active_console_session() -> bool:
+    """Disconnect active console user session back to the Windows lock/sign-in screen (works from Session 0)."""
+    if sys.platform != "win32":
+        return False
+    sid, state = _get_active_console_session_state()
+    if sid is None:
+        return False
+    if state is not None and state != 0:
+        return True  # Already disconnected / at lock screen
+    try:
+        wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
+        wtsapi32.WTSDisconnectSession.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_bool]
+        wtsapi32.WTSDisconnectSession.restype = ctypes.c_bool
+        if wtsapi32.WTSDisconnectSession(None, sid, False):
+            return True
+    except Exception:
+        pass
+    try:
+        res = subprocess.run(
+            ["tsdiscon.exe", str(sid)],
+            capture_output=True,
+            timeout=5.0,
+            creationflags=0x08000000,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 def is_workstation_locked() -> bool:
     """Accurately detect whether the Windows workstation is currently locked.
 
@@ -48,7 +117,7 @@ def is_workstation_locked() -> bool:
         if hdesk:
             user32.CloseDesktop(hdesk)
             return False
-        # OpenInputDesktop can fail in Session 0 (LocalSystem service); fall back to LogonUI check
+        # OpenInputDesktop can fail in Session 0 (LocalSystem service); fall back to LogonUI + WTS state
         try:
             import psutil
 
@@ -56,21 +125,28 @@ def is_workstation_locked() -> bool:
                 name = (proc.info.get("name") or "").lower()
                 if name == "logonui.exe":
                     return True
-            return False
         except Exception:
-            return False
+            pass
+        sid, state = _get_active_console_session_state()
+        if sid is None:
+            return True
+        if state is not None:
+            return state != 0
+        return False
     except Exception:
         return False
 
 
 def lock_windows_workstation() -> bool:
-    """Invoke Windows `LockWorkStation()` API."""
+    """Invoke Windows `LockWorkStation()` API, falling back to WTS session disconnect from Session 0."""
     if sys.platform != "win32":
         return False
     try:
-        return bool(ctypes.windll.user32.LockWorkStation())
+        if ctypes.windll.user32.LockWorkStation():
+            return True
     except Exception:
-        return False
+        pass
+    return _disconnect_active_console_session()
 
 
 def show_dry_run_lock_overlay(
@@ -208,6 +284,7 @@ class ScreenTimeEngine:
         self._grace_started_mono: float | None = None
         self._eye_break_active_sec: float = 0.0
         self.force_locked: bool = False
+        self.quota_locked_date: str | None = None
         self.is_locked: bool = False
         self.is_idle: bool = False
         self.is_paused: bool = False
@@ -221,6 +298,7 @@ class ScreenTimeEngine:
         usage_date: str,
         group_used_sec: dict[str, int] | None = None,
         force_locked: bool = False,
+        quota_locked_date: str | None = None,
     ) -> None:
         self.used_sec = float(max(0, used_sec))
         self.bonus_sec = max(0, bonus_sec)
@@ -228,9 +306,13 @@ class ScreenTimeEngine:
         if group_used_sec:
             self.group_used_sec = {k: float(max(0, v)) for k, v in group_used_sec.items()}
         self.force_locked = bool(force_locked)
+        self.quota_locked_date = quota_locked_date
         if self.force_locked:
             self.is_locked = True
             self.last_lock_reason = "Locked remotely by parent."
+        elif self.quota_locked_date and self.quota_locked_date == self.usage_date:
+            self.is_locked = True
+            self.last_lock_reason = "Daily screen-time quota reached."
         self._last_mono = self._monotonic()
         self._last_wall = self._wall_time()
 
@@ -269,6 +351,7 @@ class ScreenTimeEngine:
         self.bonus_sec += max(0, minutes) * 60
         self._grace_started_mono = None
         self.force_locked = False
+        self.quota_locked_date = None
         # Re-arm warnings below the new remaining threshold
         self._warned_thresholds.clear()
 
@@ -357,7 +440,7 @@ class ScreenTimeEngine:
             self.group_used_sec.clear()
             self._warned_thresholds.clear()
             self._grace_started_mono = None
-            self.force_locked = False
+            self.quota_locked_date = None
 
         # Check Parent Pause (2h temporary suspension of all controls)
         paused = self.is_parent_paused(policy_payload)
@@ -472,14 +555,21 @@ class ScreenTimeEngine:
                 self._warned_thresholds.add(threshold_sec)
                 result.warnings.append(f"Screen-time reminder: {label} remaining today.")
 
-        # Quota exhausted -> 60-second grace period to save work, then lock
+        # Quota exhausted -> 60-second grace period to save work, then lock (0s grace if already locked today)
         if remaining <= 0:
-            if self._grace_started_mono is None:
+            if self.quota_locked_date == self.usage_date:
+                result.should_lock = True
+                result.is_locked = True
+                result.lock_reason = "Daily screen-time quota reached."
+                self.is_locked = True
+                self.last_lock_reason = result.lock_reason
+            elif self._grace_started_mono is None:
                 self._grace_started_mono = now_mono
                 result.warnings.append(
                     f"Daily screen-time limit reached! You have {grace_period} seconds to save your work before lock."
                 )
             elif (now_mono - self._grace_started_mono) >= grace_period:
+                self.quota_locked_date = self.usage_date
                 result.should_lock = True
                 result.is_locked = True
                 result.lock_reason = "Daily screen-time quota reached."
@@ -487,6 +577,7 @@ class ScreenTimeEngine:
                 self.last_lock_reason = result.lock_reason
         else:
             self._grace_started_mono = None
+            self.quota_locked_date = None
             self.last_lock_reason = ""
 
         return result

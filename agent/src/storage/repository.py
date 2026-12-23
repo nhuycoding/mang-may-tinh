@@ -267,6 +267,16 @@ class AgentRepository:
             }
         return dict(row)
 
+    def get_latest_daily_usage(self, fallback_date: str) -> dict[str, Any]:
+        """Return latest daily_usage row if its date is >= fallback_date (resists OS clock rollback)."""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM daily_usage ORDER BY usage_date DESC LIMIT 1"
+            ).fetchone()
+        if row is not None and str(row["usage_date"]) >= fallback_date:
+            return dict(row)
+        return self.get_daily_usage(fallback_date)
+
     def save_daily_usage(
         self,
         *,
@@ -305,6 +315,12 @@ class AgentRepository:
             )
             conn.commit()
 
+    def _checkpoint_wal(self, conn) -> None:
+        try:
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+        except Exception:
+            pass
+
     def get_force_locked(self) -> bool:
         with self.db.connect() as conn:
             row = conn.execute(
@@ -314,6 +330,7 @@ class AgentRepository:
 
     def set_force_locked(self, locked: bool) -> None:
         with self.db.connect() as conn:
+            conn.execute("PRAGMA synchronous=FULL;")
             conn.execute(
                 """
                 INSERT INTO agent_state (key, value) VALUES ('force_locked', ?)
@@ -322,6 +339,31 @@ class AgentRepository:
                 ("1" if locked else "0",),
             )
             conn.commit()
+            self._checkpoint_wal(conn)
+
+    def get_quota_locked_date(self) -> str | None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM agent_state WHERE key = 'quota_locked_date'"
+            ).fetchone()
+        val = str(row["value"]).strip() if row and row["value"] else ""
+        return val or None
+
+    def set_quota_locked_date(self, usage_date: str | None) -> None:
+        with self.db.connect() as conn:
+            conn.execute("PRAGMA synchronous=FULL;")
+            if usage_date:
+                conn.execute(
+                    """
+                    INSERT INTO agent_state (key, value) VALUES ('quota_locked_date', ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                    """,
+                    (usage_date,),
+                )
+            else:
+                conn.execute("DELETE FROM agent_state WHERE key = 'quota_locked_date'")
+            conn.commit()
+            self._checkpoint_wal(conn)
 
     def get_app_group_usage(self, usage_date: str) -> dict[str, int]:
         with self.db.connect() as conn:

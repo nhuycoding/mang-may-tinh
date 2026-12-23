@@ -5,6 +5,40 @@ function getCsrfToken() {
   return meta ? meta.getAttribute("content") || "" : "";
 }
 
+function getSessionUserId() {
+  const meta = document.querySelector('meta[name="session-user-id"]');
+  return meta ? meta.getAttribute("content") || "" : "";
+}
+
+function formatApiError(detail, statusCode) {
+  if (statusCode === 401) {
+    return tr("err_session_expired");
+  }
+  if (statusCode === 429) {
+    return tr("err_rate_limited");
+  }
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((item) => (item && typeof item.msg === "string" ? item.msg : ""))
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join("; ");
+  }
+  if (typeof detail === "string") {
+    const low = detail.toLowerCase();
+    if (low.includes("no active device is enrolled")) {
+      return tr("err_no_active_device");
+    }
+    if (low.includes("too many requests")) {
+      return tr("err_rate_limited");
+    }
+    return detail;
+  }
+  if (detail && typeof detail === "object") {
+    return JSON.stringify(detail);
+  }
+  return `HTTP ${statusCode}`;
+}
+
 function tr(key, vars = {}) {
   const dict = window.KIDGATE_I18N || {};
   let text = typeof dict[key] === "string" ? dict[key] : key;
@@ -62,19 +96,23 @@ async function refreshCsrfToken() {
     const resp = await fetch("/auth/me", { credentials: "same-origin" });
     if (resp.status === 401) {
       window.location.href = "/login";
-      return "";
+      return { expired: true, token: "" };
     }
-    if (!resp.ok) return "";
+    if (!resp.ok) return { token: "" };
     const data = await resp.json();
+    const expectedUserId = getSessionUserId();
+    if (expectedUserId && data && data.user && String(data.user.id) !== String(expectedUserId)) {
+      return { mismatch: true, token: "" };
+    }
     if (data && data.csrf_token) {
       const meta = document.querySelector('meta[name="csrf-token"]');
       if (meta) meta.setAttribute("content", data.csrf_token);
-      return data.csrf_token;
+      return { token: data.csrf_token };
     }
   } catch (_) {
     // Ignore
   }
-  return "";
+  return { token: "" };
 }
 
 async function apiFetch(url, options = {}, _retried = false) {
@@ -86,7 +124,11 @@ async function apiFetch(url, options = {}, _retried = false) {
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
     let token = getCsrfToken();
     if (!token) {
-      token = await refreshCsrfToken();
+      const ref = await refreshCsrfToken();
+      if (ref && ref.mismatch) {
+        throw new Error(tr("err_session_switched"));
+      }
+      token = ref ? ref.token : "";
     }
     headers["X-CSRF-Token"] = token;
   }
@@ -98,19 +140,30 @@ async function apiFetch(url, options = {}, _retried = false) {
     data = null;
   }
   if (!resp.ok) {
-    const detail = (data && data.detail) ? data.detail : `HTTP ${resp.status}`;
-    if (
-      !_retried &&
-      resp.status === 403 &&
-      typeof detail === "string" &&
-      detail.toLowerCase().includes("csrf")
-    ) {
-      const freshToken = await refreshCsrfToken();
-      if (freshToken) {
+    if (resp.status === 401) {
+      if (window.location.pathname !== "/login") {
+        setTimeout(() => { window.location.href = "/login"; }, 600);
+      }
+      throw new Error(tr("err_session_expired"));
+    }
+    const rawDetail = (data && data.detail !== undefined) ? data.detail : `HTTP ${resp.status}`;
+    const detailStr = typeof rawDetail === "string" ? rawDetail : "";
+    if (!_retried && resp.status === 403 && detailStr.toLowerCase().includes("csrf")) {
+      const ref = await refreshCsrfToken();
+      if (ref && ref.mismatch) {
+        throw new Error(tr("err_session_switched"));
+      }
+      if (ref && ref.token) {
         return apiFetch(url, options, true);
       }
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    if (resp.status === 403 && detailStr.toLowerCase().includes("is not permitted")) {
+      const ref = await refreshCsrfToken();
+      if (ref && ref.mismatch) {
+        throw new Error(tr("err_session_switched"));
+      }
+    }
+    throw new Error(formatApiError(rawDetail, resp.status));
   }
   return data;
 }

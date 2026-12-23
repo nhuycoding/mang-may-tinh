@@ -7,13 +7,24 @@ import uuid
 from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, literal_column, select
 from sqlalchemy.orm import Session
 
 VN_TZ = timezone(timedelta(hours=7))
 
 from server.app.database import get_db
-from server.app.models import AppMetadata, Child, Command, Device, Event, Policy, TimeExtensionRequest, User, utcnow
+from server.app.models import (
+    AppMetadata,
+    Child,
+    Command,
+    Device,
+    Event,
+    Policy,
+    PolicyExtras,
+    TimeExtensionRequest,
+    User,
+    utcnow,
+)
 from server.app.schemas import (
     EventBatchRequest,
     EventBatchResponse,
@@ -153,7 +164,37 @@ def device_heartbeat(
 
     # Anti-clock tampering detection (F1): flag if clock skew > 120s or Agent reported tamper
     clock_tampered = body.clock_tamper_detected or abs(skew_sec) > 120
-    device.status = "tampered" if clock_tampered else body.status
+
+    # Authoritative server-side force_lock check (prevents bypass after reboot if local DB is stale)
+    extras = db.get(PolicyExtras, device.child_id)
+    parent_paused = False
+    if extras is not None and extras.parent_pause_until is not None:
+        pause_until = _as_utc(extras.parent_pause_until)
+        if pause_until is not None and pause_until > now:
+            parent_paused = True
+
+    server_force_locked = False
+    if not parent_paused:
+        lock_stmt = select(Command).where(
+            Command.device_id == device.id,
+            Command.command_type.in_(["lock_now", "unlock", "add_15_mins", "wipe_local_data"]),
+        )
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "sqlite":
+            lock_stmt = lock_stmt.order_by(Command.created_at.desc(), literal_column("rowid").desc())
+        else:
+            lock_stmt = lock_stmt.order_by(Command.created_at.desc())
+        latest_lock_cmd = db.execute(lock_stmt.limit(1)).scalar_one_or_none()
+        server_force_locked = bool(
+            latest_lock_cmd is not None and latest_lock_cmd.command_type == "lock_now"
+        )
+
+    if clock_tampered:
+        device.status = "tampered"
+    elif server_force_locked:
+        device.status = "locked"
+    else:
+        device.status = body.status
 
     if body.app_friendly_names:
         for raw_proc, raw_friendly in list(body.app_friendly_names.items())[:100]:
@@ -214,6 +255,8 @@ def device_heartbeat(
         policy_update_required=body.current_policy_version != latest_version,
         clock_skew_sec=skew_sec,
         pending_commands=pending_out,
+        server_force_locked=server_force_locked,
+        server_used_quota_sec_today=int(device.used_quota_sec_today),
     )
 
 
@@ -225,11 +268,12 @@ def submit_extension_request(
 ) -> ExtensionRequestOut:
     """Agent/Child submits a 'Request more time' request to the Parent Dashboard queue."""
     now = utcnow()
+    clean_reason = (body.reason or "").strip() or "Requesting extra study/play time"
     req = TimeExtensionRequest(
         child_id=device.child_id,
         device_id=device.id,
         requested_minutes=body.requested_minutes,
-        reason=(body.reason or "Requesting extra study/play time").strip(),
+        reason=clean_reason,
         status="pending",
     )
     db.add(req)
@@ -274,7 +318,7 @@ def submit_child_web_extension_request(
         db.execute(
             select(Device)
             .where(Device.child_id == child.id, Device.is_revoked.is_(False))
-            .order_by(Device.last_heartbeat_at.desc())
+            .order_by(Device.last_heartbeat_at.desc().nullslast(), Device.created_at.desc())
         )
         .scalars()
         .first()
@@ -286,11 +330,12 @@ def submit_child_web_extension_request(
         )
 
     now = utcnow()
+    clean_reason = (body.reason or "").strip() or "Requesting extra study/play time"
     req = TimeExtensionRequest(
         child_id=child.id,
         device_id=device.id,
         requested_minutes=body.requested_minutes,
-        reason=(body.reason or "Requesting extra study/play time").strip(),
+        reason=clean_reason,
         status="pending",
     )
     db.add(req)
@@ -311,3 +356,33 @@ def submit_child_web_extension_request(
     db.commit()
     db.refresh(req)
     return ExtensionRequestOut.model_validate(req)
+
+
+@router.get("/child/extension-requests", response_model=list[ExtensionRequestOut])
+def list_child_web_extension_requests(
+    child_id: int | None = Query(default=None),
+    user: User = Depends(require_roles(["child-view", "child", "admin"])),
+    db: Session = Depends(get_db),
+) -> list[ExtensionRequestOut]:
+    """List recent time-extension requests submitted by the child."""
+    if is_child_role(user.role):
+        child = db.execute(select(Child).where(Child.child_user_id == user.id)).scalar_one_or_none()
+    elif child_id is not None:
+        child = db.get(Child, child_id)
+    else:
+        child = db.execute(select(Child).order_by(Child.id.asc())).scalars().first()
+
+    if child is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Child profile not found.")
+
+    rows = (
+        db.execute(
+            select(TimeExtensionRequest)
+            .where(TimeExtensionRequest.child_id == child.id)
+            .order_by(TimeExtensionRequest.created_at.desc())
+            .limit(10)
+        )
+        .scalars()
+        .all()
+    )
+    return [ExtensionRequestOut.model_validate(r) for r in rows]

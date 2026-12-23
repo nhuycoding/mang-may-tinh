@@ -27,6 +27,7 @@ from server.app.models import (
     utcnow,
 )
 from server.app.schemas import (
+    CHAT_MAX_LENGTH,
     CommandAckRequest,
     CommandCreateRequest,
     CommandOut,
@@ -250,29 +251,38 @@ async def decide_extension_request(
     req.decided_at = now
 
     if body.decision == "approved":
-        cmd = Command(
-            device_id=req.device_id,
-            issued_by_user_id=user.id,
-            command_type="add_15_mins",
-            payload_json=json.dumps({"minutes": req.requested_minutes, "request_id": req.id}),
-            status="pending",
+        active_devices = (
+            db.execute(
+                select(Device).where(Device.child_id == child.id, Device.is_revoked.is_(False))
+            )
+            .scalars()
+            .all()
         )
-        db.add(cmd)
-        db.flush()
+        target_device_ids = [d.id for d in active_devices] or [req.device_id]
+        for target_dev_id in target_device_ids:
+            cmd = Command(
+                device_id=target_dev_id,
+                issued_by_user_id=user.id,
+                command_type="add_15_mins",
+                payload_json=json.dumps({"minutes": req.requested_minutes, "request_id": req.id}),
+                status="pending",
+            )
+            db.add(cmd)
+            db.flush()
 
-        delivered = await ws_manager.push_command(
-            req.device_id,
-            {
-                "type": "command",
-                "command_id": cmd.id,
-                "command_type": "add_15_mins",
-                "payload": {"minutes": req.requested_minutes, "request_id": req.id},
-                "created_at": cmd.created_at.isoformat(),
-            },
-        )
-        if delivered:
-            cmd.status = "sent"
-            cmd.delivered_at = now
+            delivered = await ws_manager.push_command(
+                target_dev_id,
+                {
+                    "type": "command",
+                    "command_id": cmd.id,
+                    "command_type": "add_15_mins",
+                    "payload": {"minutes": req.requested_minutes, "request_id": req.id},
+                    "created_at": cmd.created_at.isoformat(),
+                },
+            )
+            if delivered:
+                cmd.status = "sent"
+                cmd.delivered_at = now
 
         policy = db.execute(select(Policy).where(Policy.child_id == child.id)).scalar_one_or_none()
         db.add(
@@ -643,9 +653,19 @@ async def send_family_chat_message(
     text = body.content.strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
-    sender_role = "parent" if user.role in ("parent", "admin") else "child"
+    if len(text) > CHAT_MAX_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Message cannot exceed {CHAT_MAX_LENGTH} characters.",
+        )
+    if user.role == "parent":
+        sender_role = "parent"
+    elif user.role == "admin":
+        sender_role = "child" if body.sender_context == "child" else "parent"
+    else:
+        sender_role = "child"
     child_display = decrypt_field(child.name_encrypted) or "Con"
-    sender_name = user.display_name or ("Ba mẹ" if sender_role == "parent" else child_display)
+    sender_name = (user.display_name or ("Ba mẹ" if sender_role == "parent" else child_display))[:100]
     msg = FamilyMessage(
         parent_id=child.parent_id,
         child_id=child.id,
@@ -711,7 +731,12 @@ def send_family_chat_from_agent(
     text = body.content.strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
-    child_display = decrypt_field(child.name_encrypted) or device.device_name or "Bé"
+    if len(text) > CHAT_MAX_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Message cannot exceed {CHAT_MAX_LENGTH} characters.",
+        )
+    child_display = (decrypt_field(child.name_encrypted) or device.device_name or "Bé")[:100]
     msg = FamilyMessage(
         parent_id=device.parent_id,
         child_id=device.child_id,

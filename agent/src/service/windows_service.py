@@ -93,6 +93,10 @@ def main() -> None:
             core.start()
         except KeyboardInterrupt:
             core.stop()
+        except Exception:
+            logging.getLogger("ogk.service").exception("OGKAgent console mode crashed; exiting with code 1.")
+            core.stop()
+            sys.exit(1)
         return
 
     if OGKAgentWindowsService is not None:

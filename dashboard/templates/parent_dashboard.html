@@ -726,7 +726,7 @@
 
   <!-- Floating Family Chat Bubble & Popup -->
   <div id="family-chat-widget" class="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
-    <div id="family-chat-popup" class="hidden w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col">
+    <div id="family-chat-popup" class="hidden w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex-col">
       <div class="flex items-center justify-between px-4 py-3 bg-indigo-600 text-white">
         <div>
           <h3 class="text-sm font-bold leading-tight">{{ t.chat_title }} — {{ selected_child.name }}</h3>
@@ -737,12 +737,19 @@
       <div id="family-chat-box" class="h-72 overflow-y-auto bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 text-sm">
         <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_empty }}</p>
       </div>
-      <form id="family-chat-form" class="flex gap-2 p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <input id="family-chat-input" type="text" maxlength="1000" required placeholder="{{ t.chat_placeholder }}"
-               class="flex-1 min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm" />
-        <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shrink-0">
-          {{ t.chat_send }}
-        </button>
+      <div id="parent-chat-error" class="hidden px-3 py-1.5 bg-rose-50 dark:bg-rose-950/60 border-t border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300"></div>
+      <form id="family-chat-form" class="p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+        <div class="flex gap-2">
+          <input id="family-chat-input" type="text" maxlength="{{ chat_max_length }}" required placeholder="{{ t.chat_placeholder }}"
+                 class="flex-1 min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm" />
+          <button type="submit" id="family-chat-send-btn" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold shrink-0">
+            {{ t.chat_send }}
+          </button>
+        </div>
+        <div class="flex items-center justify-between text-[11px] px-0.5">
+          <span id="parent-chat-limit-hint" class="text-amber-600 dark:text-amber-400"></span>
+          <span id="parent-chat-char-count" class="text-slate-400 dark:text-slate-500 tabular-nums">0 / {{ chat_max_length }}</span>
+        </div>
       </form>
     </div>
 
@@ -824,6 +831,7 @@
 {% block scripts %}
 <script>
 const SELECTED_CHILD_ID = {{ selected_child.id if selected_child else 'null' }};
+const CHAT_MAX_LEN = {{ chat_max_length }};
 const CHART_DATA = {{ summary.daily_chart | tojson if summary else '[]' }};
 let SCHEDULE_MATRIX = {{ policy_payload.weekly_schedule | tojson if policy_payload else '[]' }};
 let APP_RULES = {{ policy_payload.app_rules | tojson if policy_payload else '[]' }};
@@ -1403,21 +1411,21 @@ function escapeHtmlChat(str) {
     .replace(/"/g, "&quot;");
 }
 
-function renderFamilyChat(messages) {
+function renderFamilyChat(messages, forceScroll = false) {
   const box = document.getElementById("family-chat-box");
   if (!box) return;
   if (!messages || messages.length === 0) {
     box.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400">${tr("chat_empty")}</p>`;
     return;
   }
-  const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  const nearBottom = forceScroll || (box.scrollTop + box.clientHeight >= box.scrollHeight - 30);
   box.innerHTML = messages.map(m => {
     const isParent = m.sender_role === "parent";
     const tStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     return `
       <div class="flex flex-col ${isParent ? "items-end" : "items-start"}">
         <span class="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">${escapeHtmlChat(m.sender_name)} • ${tStr}</span>
-        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm ${isParent ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">
+        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${isParent ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">
           ${escapeHtmlChat(m.content)}
         </div>
       </div>
@@ -1426,8 +1434,41 @@ function renderFamilyChat(messages) {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+function safeStorageGet(key, fallback = "") {
+  try {
+    return localStorage.getItem(key) || fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, String(val));
+  } catch (_) {}
+}
+
 const CHAT_READ_KEY = `kidgate_last_read_chat_${SELECTED_CHILD_ID}`;
-let lastSeenChatId = parseInt(localStorage.getItem(CHAT_READ_KEY) || "0", 10) || 0;
+let lastSeenChatId = parseInt(safeStorageGet(CHAT_READ_KEY, "0"), 10) || 0;
+
+function updateParentChatCounter() {
+  const inp = document.getElementById("family-chat-input");
+  const countEl = document.getElementById("parent-chat-char-count");
+  const hintEl = document.getElementById("parent-chat-limit-hint");
+  if (!inp || !countEl) return;
+  const len = inp.value.length;
+  countEl.textContent = `${len} / ${CHAT_MAX_LEN}`;
+  countEl.className = "tabular-nums " + (
+    len >= CHAT_MAX_LEN
+      ? "text-rose-600 dark:text-rose-400 font-semibold"
+      : (len >= Math.floor(CHAT_MAX_LEN * 0.85)
+          ? "text-amber-600 dark:text-amber-400 font-medium"
+          : "text-slate-400 dark:text-slate-500")
+  );
+  if (hintEl) {
+    hintEl.textContent = len >= CHAT_MAX_LEN ? tr("chat_char_limit_reached", { max: CHAT_MAX_LEN }) : "";
+  }
+}
 
 function toggleFamilyChat(forceState) {
   const popup = document.getElementById("family-chat-popup");
@@ -1435,12 +1476,13 @@ function toggleFamilyChat(forceState) {
   if (!popup) return;
   const shouldOpen = typeof forceState === "boolean" ? forceState : popup.classList.contains("hidden");
   popup.classList.toggle("hidden", !shouldOpen);
+  popup.classList.toggle("flex", shouldOpen);
   if (shouldOpen) {
     if (badge) {
       badge.textContent = "0";
       badge.classList.add("hidden");
     }
-    if (lastSeenChatId > 0) localStorage.setItem(CHAT_READ_KEY, String(lastSeenChatId));
+    if (lastSeenChatId > 0) safeStorageSet(CHAT_READ_KEY, lastSeenChatId);
     const box = document.getElementById("family-chat-box");
     if (box) box.scrollTop = box.scrollHeight;
     const inp = document.getElementById("family-chat-input");
@@ -1448,11 +1490,11 @@ function toggleFamilyChat(forceState) {
   }
 }
 
-async function loadFamilyChat() {
+async function loadFamilyChat(forceScroll = false) {
   if (!SELECTED_CHILD_ID) return;
   try {
     const msgs = await apiFetch(`/commands/chat/${SELECTED_CHILD_ID}`);
-    renderFamilyChat(msgs);
+    renderFamilyChat(msgs, forceScroll);
     if (msgs && msgs.length > 0) {
       const latest = msgs[msgs.length - 1];
       const popup = document.getElementById("family-chat-popup");
@@ -1460,10 +1502,10 @@ async function loadFamilyChat() {
       const isOpen = popup && !popup.classList.contains("hidden");
       if (isOpen) {
         lastSeenChatId = latest.id;
-        localStorage.setItem(CHAT_READ_KEY, String(latest.id));
+        safeStorageSet(CHAT_READ_KEY, latest.id);
         if (badge) badge.classList.add("hidden");
       } else {
-        const storedReadId = parseInt(localStorage.getItem(CHAT_READ_KEY) || "0", 10) || 0;
+        const storedReadId = parseInt(safeStorageGet(CHAT_READ_KEY, "0"), 10) || 0;
         const unreadCount = msgs.filter(m => m.id > storedReadId && m.sender_role === "child").length;
         if (badge) {
           if (unreadCount > 0) {
@@ -1479,27 +1521,67 @@ async function loadFamilyChat() {
   } catch (_) {}
 }
 
+const parentChatInput = document.getElementById("family-chat-input");
+if (parentChatInput) {
+  parentChatInput.addEventListener("input", updateParentChatCounter);
+  updateParentChatCounter();
+}
+
 const chatForm = document.getElementById("family-chat-form");
 if (chatForm) {
   chatForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const inp = document.getElementById("family-chat-input");
+    const sendBtn = document.getElementById("family-chat-send-btn");
+    const errEl = document.getElementById("parent-chat-error");
+    if (!inp) return;
     const content = inp.value.trim();
     if (!content) return;
-    inp.value = "";
+    if (content.length > CHAT_MAX_LEN) {
+      const msg = tr("chat_too_long", { max: CHAT_MAX_LEN });
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+      showToast(msg, "error");
+      return;
+    }
+    if (errEl) {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+    inp.disabled = true;
+    if (sendBtn) sendBtn.disabled = true;
     try {
       await apiFetch(`/commands/chat/${SELECTED_CHILD_ID}`, {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, sender_context: "parent" }),
       });
-      await loadFamilyChat();
+      inp.value = "";
+      updateParentChatCounter();
+      await loadFamilyChat(true);
     } catch (err) {
-      showToast(err.message, "error");
+      const msg = (err && err.message) ? err.message : tr("chat_send_failed");
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+      showToast(msg, "error");
+    } finally {
+      inp.disabled = false;
+      if (sendBtn) sendBtn.disabled = false;
+      inp.focus();
     }
   });
   loadFamilyChat();
-  setInterval(loadFamilyChat, 4000);
+  setInterval(() => {
+    if (!document.hidden) loadFamilyChat();
+  }, 4000);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) loadFamilyChat();
+});
 
 async function startTotpSetup() {
   try {

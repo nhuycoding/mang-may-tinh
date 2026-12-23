@@ -52,6 +52,17 @@ $TrayScript = Join-Path $ProjectRoot "agent\src\tray\tray_app.py"
 $TrayCmd = "`"$PythonW`" `"$TrayScript`""
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "KidGateTray" -Value $TrayCmd
 
+# Also register a logon Scheduled Task for interactive users so disabling Startup in Task Manager cannot hide Tray UI
+try {
+    $TrayAction = New-ScheduledTaskAction -Execute $PythonW -Argument "-m agent.src.tray.tray_app" -WorkingDirectory $ProjectRoot
+    $TrayTrigger = New-ScheduledTaskTrigger -AtLogOn
+    $TrayPrincipal = New-ScheduledTaskPrincipal -GroupId "BUILTIN\Users" -LogonType Interactive
+    $TraySettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName "KidGateTray" -Action $TrayAction -Trigger $TrayTrigger -Principal $TrayPrincipal -Settings $TraySettings -Force | Out-Null
+} catch {
+    Write-Host "[OGK] Note: KidGateTray logon task registration skipped: $_" -ForegroundColor Yellow
+}
+
 if ($ConfigureLocalDNS) {
     Write-Host "[OGK] 6. Pointing active network adapters DNS to 127.0.0.1 (Local DNS Proxy)..." -ForegroundColor Cyan
     Get-NetAdapter | Where-Object { $_.Status -eq "Up" } | ForEach-Object {

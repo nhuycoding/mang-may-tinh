@@ -30,7 +30,7 @@
           {{ t.child_subtitle }}
         </p>
         <div class="mt-4">
-          <button type="button" onclick="requestMoreTime()"
+          <button type="button" id="request-more-time-btn" onclick="openRequestTimeModal()"
                   class="px-4 py-2 rounded-xl bg-white text-indigo-700 hover:bg-sky-50 font-semibold text-sm shadow-sm transition">
             + {{ t.child_request_more_time }}
           </button>
@@ -126,6 +126,39 @@
       {% endif %}
     </section>
   </div>
+
+  <!-- Recent Time Extension Requests -->
+  <section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] space-y-3">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100">{{ t.child_req_history_title }}</h2>
+      {% if not has_active_device %}
+      <span class="text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-1 rounded-lg">
+        {{ t.err_no_active_device }}
+      </span>
+      {% endif %}
+    </div>
+    <div id="child-ext-list" class="space-y-2">
+      {% for req in extension_requests %}
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-semibold text-slate-800 dark:text-slate-100">+{{ req.requested_minutes }} {{ t.unit_min }}</span>
+            <span class="px-2 py-0.5 rounded-full text-xs font-semibold
+              {% if req.status == 'approved' %}bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300
+              {% elif req.status == 'denied' %}bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300
+              {% else %}bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300{% endif %}">
+              {{ t['status_' + req.status] | default(req.status) }}
+            </span>
+          </div>
+          <p class="text-xs text-slate-600 dark:text-slate-300 mt-1 break-words">{{ req.reason or t.ext_default_reason }}</p>
+        </div>
+        <span class="text-xs text-slate-400 dark:text-slate-500 whitespace-nowrap">{{ req.created_at | vn_time('%Y-%m-%d %H:%M') }}</span>
+      </div>
+      {% else %}
+      <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.child_req_history_empty }}</p>
+      {% endfor %}
+    </div>
+  </section>
 
   <!-- My Reward Tasks (F1 CO THI TOT) -->
   <section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] space-y-3">
@@ -229,9 +262,62 @@
   </section>
 </div>
 
+<!-- Request More Time Modal -->
+<div id="request-time-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">{{ t.child_req_modal_title }}</h2>
+      <button type="button" onclick="closeRequestTimeModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 text-xl leading-none" aria-label="Close">×</button>
+    </div>
+    {% if not has_active_device %}
+    <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+      {{ t.err_no_active_device }}
+    </div>
+    {% endif %}
+    <div id="req-time-error" class="hidden p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs"></div>
+    <form id="request-time-form" class="space-y-3">
+      <div>
+        <label for="req-minutes-select" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">{{ t.child_req_minutes_label }}</label>
+        <div class="grid grid-cols-4 gap-2 mb-2">
+          {% for mins in [15, 30, 45, 60] %}
+          <button type="button" onclick="selectReqMinutes({{ mins }})" data-req-min="{{ mins }}"
+                  class="req-min-preset py-1.5 rounded-lg border text-xs font-semibold transition {% if mins == 15 %}bg-indigo-600 text-white border-indigo-600{% else %}bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700{% endif %}">
+            +{{ mins }}m
+          </button>
+          {% endfor %}
+        </div>
+        <select id="req-minutes-select" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">
+          <option value="15" selected>+15 {{ t.unit_minutes }}</option>
+          <option value="30">+30 {{ t.unit_minutes }}</option>
+          <option value="45">+45 {{ t.unit_minutes }}</option>
+          <option value="60">+60 {{ t.unit_minutes }}</option>
+        </select>
+      </div>
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label for="req-reason-input" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">{{ t.child_req_reason_label }}</label>
+          <span id="req-reason-count" class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">0 / 255</span>
+        </div>
+        <textarea id="req-reason-input" rows="3" maxlength="255" placeholder="{{ t.child_req_reason_ph }}"
+                  class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"></textarea>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeRequestTimeModal()"
+                class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300">
+          {{ t.modal_cancel }}
+        </button>
+        <button type="submit" id="req-time-submit-btn"
+                class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold">
+          {{ t.child_req_submit }}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Floating Family Chat Bubble & Popup (Child <-> Parent) -->
 <div id="family-chat-widget" class="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
-  <div id="family-chat-popup" class="hidden w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col">
+  <div id="family-chat-popup" class="hidden w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex-col">
     <div class="flex items-center justify-between px-4 py-3 bg-indigo-600 text-white">
       <div>
         <h3 class="text-sm font-bold leading-tight">{{ t.chat_child_title }}</h3>
@@ -242,12 +328,19 @@
     <div id="family-chat-box" class="h-72 overflow-y-auto bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 text-sm">
       <p class="text-xs text-slate-500 dark:text-slate-400">{{ t.chat_empty }}</p>
     </div>
-    <form id="family-chat-form" class="flex gap-2 p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-      <input id="family-chat-input" type="text" maxlength="1000" required placeholder="{{ t.chat_placeholder }}"
-             class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm" />
-      <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shrink-0 transition">
-        {{ t.chat_send }}
-      </button>
+    <div id="child-chat-error" class="hidden px-3 py-1.5 bg-rose-50 dark:bg-rose-950/60 border-t border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300"></div>
+    <form id="family-chat-form" class="p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+      <div class="flex gap-2">
+        <input id="family-chat-input" type="text" maxlength="{{ chat_max_length }}" required placeholder="{{ t.chat_placeholder }}"
+               class="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-1.5 text-sm" />
+        <button type="submit" id="family-chat-send-btn" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-medium shrink-0 transition">
+          {{ t.chat_send }}
+        </button>
+      </div>
+      <div class="flex items-center justify-between text-[11px] px-0.5">
+        <span id="child-chat-limit-hint" class="text-amber-600 dark:text-amber-400"></span>
+        <span id="child-chat-char-count" class="text-slate-400 dark:text-slate-500 tabular-nums">0 / {{ chat_max_length }}</span>
+      </div>
     </form>
   </div>
 
@@ -265,6 +358,7 @@
 {% block scripts %}
 <script>
 const CHILD_ID = {{ child_id }};
+const CHAT_MAX_LEN = {{ chat_max_length }};
 let liveState = {
   usedSec: {{ today.used_seconds | int }},
   quotaSec: {{ today.quota_seconds | int }},
@@ -339,7 +433,9 @@ setInterval(() => {
     renderLiveTimer();
   }
 }, 1000);
-setInterval(syncFromServer, 15000);
+setInterval(() => {
+  if (!document.hidden) syncFromServer();
+}, 15000);
 
 async function completeRewardTask(taskId) {
   try {
@@ -350,19 +446,125 @@ async function completeRewardTask(taskId) {
   }
 }
 
-async function requestMoreTime() {
-  const reason = prompt(tr("child_request_prompt"), "");
-  if (reason === null) return;
-  try {
-    await apiFetch(`/events/child/extension-request?child_id=${CHILD_ID}`, {
-      method: "POST",
-      body: JSON.stringify({ requested_minutes: 15, reason: reason.trim() }),
-    });
-    showToast(tr("child_request_sent"), "success");
-  } catch (err) {
-    showToast(err.message, "error");
-  }
+function selectReqMinutes(mins) {
+  const sel = document.getElementById("req-minutes-select");
+  if (sel) sel.value = String(mins);
+  document.querySelectorAll(".req-min-preset").forEach((btn) => {
+    const active = Number(btn.dataset.reqMin) === Number(mins);
+    btn.className = "req-min-preset py-1.5 rounded-lg border text-xs font-semibold transition " + (
+      active
+        ? "bg-indigo-600 text-white border-indigo-600"
+        : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700"
+    );
+  });
 }
+
+function openRequestTimeModal() {
+  const modal = document.getElementById("request-time-modal");
+  const errEl = document.getElementById("req-time-error");
+  if (errEl) {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+  }
+  selectReqMinutes(15);
+  if (modal) modal.classList.remove("hidden");
+  const inp = document.getElementById("req-reason-input");
+  if (inp) inp.focus();
+}
+
+function closeRequestTimeModal() {
+  const modal = document.getElementById("request-time-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function renderChildExtensionRequests(items) {
+  const list = document.getElementById("child-ext-list");
+  if (!list) return;
+  if (!items || items.length === 0) {
+    list.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400">${escapeHtmlChat(tr("child_req_history_empty"))}</p>`;
+    return;
+  }
+  list.innerHTML = items.map((req) => {
+    const badgeCls = req.status === "approved"
+      ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300"
+      : (req.status === "denied"
+          ? "bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300"
+          : "bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300");
+    const statusLbl = tr(`status_${req.status}`);
+    const dt = new Date(req.created_at).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    return `
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-semibold text-slate-800 dark:text-slate-100">+${req.requested_minutes} ${escapeHtmlChat(tr("unit_min"))}</span>
+            <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${badgeCls}">${escapeHtmlChat(statusLbl)}</span>
+          </div>
+          <p class="text-xs text-slate-600 dark:text-slate-300 mt-1 break-words">${escapeHtmlChat(req.reason || tr("ext_default_reason"))}</p>
+        </div>
+        <span class="text-xs text-slate-400 dark:text-slate-500 whitespace-nowrap">${escapeHtmlChat(dt)}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+async function loadChildExtensionRequests() {
+  try {
+    const items = await apiFetch(`/events/child/extension-requests?child_id=${CHILD_ID}`);
+    renderChildExtensionRequests(items);
+  } catch (_) {}
+}
+
+const reqTimeSelect = document.getElementById("req-minutes-select");
+if (reqTimeSelect) {
+  reqTimeSelect.addEventListener("change", () => selectReqMinutes(reqTimeSelect.value));
+}
+const reqReasonInput = document.getElementById("req-reason-input");
+if (reqReasonInput) {
+  reqReasonInput.addEventListener("input", () => {
+    const c = document.getElementById("req-reason-count");
+    if (c) c.textContent = `${reqReasonInput.value.length} / 255`;
+  });
+}
+const reqTimeForm = document.getElementById("request-time-form");
+if (reqTimeForm) {
+  reqTimeForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const mins = parseInt(document.getElementById("req-minutes-select")?.value || "15", 10) || 15;
+    const reasonEl = document.getElementById("req-reason-input");
+    const reason = reasonEl ? reasonEl.value.trim() : "";
+    const submitBtn = document.getElementById("req-time-submit-btn");
+    const errEl = document.getElementById("req-time-error");
+    if (errEl) {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await apiFetch(`/events/child/extension-request?child_id=${CHILD_ID}`, {
+        method: "POST",
+        body: JSON.stringify({ requested_minutes: mins, reason }),
+      });
+      if (reasonEl) reasonEl.value = "";
+      const c = document.getElementById("req-reason-count");
+      if (c) c.textContent = "0 / 255";
+      closeRequestTimeModal();
+      showToast(tr("child_request_sent_mins", { mins }), "success");
+      await loadChildExtensionRequests();
+    } catch (err) {
+      const msg = err && err.message ? err.message : tr("err_no_active_device");
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+      showToast(msg, "error");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+}
+setInterval(() => {
+  if (!document.hidden) loadChildExtensionRequests();
+}, 15000);
 
 function escapeHtmlChat(str) {
   return String(str)
@@ -372,21 +574,21 @@ function escapeHtmlChat(str) {
     .replace(/"/g, "&quot;");
 }
 
-function renderFamilyChat(messages) {
+function renderFamilyChat(messages, forceScroll = false) {
   const box = document.getElementById("family-chat-box");
   if (!box) return;
   if (!messages || messages.length === 0) {
     box.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400">${tr("chat_empty")}</p>`;
     return;
   }
-  const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  const nearBottom = forceScroll || (box.scrollTop + box.clientHeight >= box.scrollHeight - 30);
   box.innerHTML = messages.map(m => {
     const isChild = m.sender_role === "child";
     const tStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     return `
       <div class="flex flex-col ${isChild ? "items-end" : "items-start"}">
         <span class="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">${escapeHtmlChat(m.sender_name)} • ${tStr}</span>
-        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm ${isChild ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">
+        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${isChild ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">
           ${escapeHtmlChat(m.content)}
         </div>
       </div>
@@ -416,8 +618,41 @@ function toggleChildAuditLogs() {
   }
 }
 
+function safeStorageGet(key, fallback = "") {
+  try {
+    return localStorage.getItem(key) || fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, String(val));
+  } catch (_) {}
+}
+
 const CHILD_CHAT_READ_KEY = `kidgate_child_last_read_chat_${CHILD_ID}`;
-let lastChildSeenChatId = parseInt(localStorage.getItem(CHILD_CHAT_READ_KEY) || "0", 10) || 0;
+let lastChildSeenChatId = parseInt(safeStorageGet(CHILD_CHAT_READ_KEY, "0"), 10) || 0;
+
+function updateChildChatCounter() {
+  const inp = document.getElementById("family-chat-input");
+  const countEl = document.getElementById("child-chat-char-count");
+  const hintEl = document.getElementById("child-chat-limit-hint");
+  if (!inp || !countEl) return;
+  const len = inp.value.length;
+  countEl.textContent = `${len} / ${CHAT_MAX_LEN}`;
+  countEl.className = "tabular-nums " + (
+    len >= CHAT_MAX_LEN
+      ? "text-rose-600 dark:text-rose-400 font-semibold"
+      : (len >= Math.floor(CHAT_MAX_LEN * 0.85)
+          ? "text-amber-600 dark:text-amber-400 font-medium"
+          : "text-slate-400 dark:text-slate-500")
+  );
+  if (hintEl) {
+    hintEl.textContent = len >= CHAT_MAX_LEN ? tr("chat_char_limit_reached", { max: CHAT_MAX_LEN }) : "";
+  }
+}
 
 function toggleChildFamilyChat(forceState) {
   const popup = document.getElementById("family-chat-popup");
@@ -425,12 +660,13 @@ function toggleChildFamilyChat(forceState) {
   if (!popup) return;
   const shouldOpen = typeof forceState === "boolean" ? forceState : popup.classList.contains("hidden");
   popup.classList.toggle("hidden", !shouldOpen);
+  popup.classList.toggle("flex", shouldOpen);
   if (shouldOpen) {
     if (badge) {
       badge.textContent = "0";
       badge.classList.add("hidden");
     }
-    if (lastChildSeenChatId > 0) localStorage.setItem(CHILD_CHAT_READ_KEY, String(lastChildSeenChatId));
+    if (lastChildSeenChatId > 0) safeStorageSet(CHILD_CHAT_READ_KEY, lastChildSeenChatId);
     const box = document.getElementById("family-chat-box");
     if (box) box.scrollTop = box.scrollHeight;
     const inp = document.getElementById("family-chat-input");
@@ -438,10 +674,10 @@ function toggleChildFamilyChat(forceState) {
   }
 }
 
-async function loadFamilyChat() {
+async function loadFamilyChat(forceScroll = false) {
   try {
     const msgs = await apiFetch(`/commands/chat/${CHILD_ID}`);
-    renderFamilyChat(msgs);
+    renderFamilyChat(msgs, forceScroll);
     if (msgs && msgs.length > 0) {
       const latest = msgs[msgs.length - 1];
       const popup = document.getElementById("family-chat-popup");
@@ -449,10 +685,10 @@ async function loadFamilyChat() {
       const isOpen = popup && !popup.classList.contains("hidden");
       if (isOpen) {
         lastChildSeenChatId = latest.id;
-        localStorage.setItem(CHILD_CHAT_READ_KEY, String(latest.id));
+        safeStorageSet(CHILD_CHAT_READ_KEY, latest.id);
         if (badge) badge.classList.add("hidden");
       } else {
-        const storedReadId = parseInt(localStorage.getItem(CHILD_CHAT_READ_KEY) || "0", 10) || 0;
+        const storedReadId = parseInt(safeStorageGet(CHILD_CHAT_READ_KEY, "0"), 10) || 0;
         const unreadCount = msgs.filter(m => m.id > storedReadId && m.sender_role === "parent").length;
         if (badge) {
           if (unreadCount > 0) {
@@ -468,26 +704,70 @@ async function loadFamilyChat() {
   } catch (_) {}
 }
 
+const childChatInput = document.getElementById("family-chat-input");
+if (childChatInput) {
+  childChatInput.addEventListener("input", updateChildChatCounter);
+  updateChildChatCounter();
+}
+
 const childChatForm = document.getElementById("family-chat-form");
 if (childChatForm) {
   childChatForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const inp = document.getElementById("family-chat-input");
+    const sendBtn = document.getElementById("family-chat-send-btn");
+    const errEl = document.getElementById("child-chat-error");
+    if (!inp) return;
     const content = inp.value.trim();
     if (!content) return;
-    inp.value = "";
+    if (content.length > CHAT_MAX_LEN) {
+      const msg = tr("chat_too_long", { max: CHAT_MAX_LEN });
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+      showToast(msg, "error");
+      return;
+    }
+    if (errEl) {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+    inp.disabled = true;
+    if (sendBtn) sendBtn.disabled = true;
     try {
       await apiFetch(`/commands/chat/${CHILD_ID}`, {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, sender_context: "child" }),
       });
-      await loadFamilyChat();
+      inp.value = "";
+      updateChildChatCounter();
+      await loadFamilyChat(true);
     } catch (err) {
-      showToast(err.message, "error");
+      const msg = (err && err.message) ? err.message : tr("chat_send_failed");
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+      showToast(msg, "error");
+    } finally {
+      inp.disabled = false;
+      if (sendBtn) sendBtn.disabled = false;
+      inp.focus();
     }
   });
   loadFamilyChat();
-  setInterval(loadFamilyChat, 4000);
+  setInterval(() => {
+    if (!document.hidden) loadFamilyChat();
+  }, 4000);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    syncFromServer();
+    loadFamilyChat();
+    loadChildExtensionRequests();
+  }
+});
 </script>
 {% endblock %}

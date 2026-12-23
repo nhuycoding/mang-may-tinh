@@ -42,6 +42,9 @@ Write-Host "[OGK] 2. Stopping and removing OGKAgent Windows Service / Task & run
 Stop-Service -Name "OGKAgent" -Force -ErrorAction SilentlyContinue
 schtasks.exe /End /TN "KidGateAgent" 2>$null | Out-Null
 schtasks.exe /Delete /TN "KidGateAgent" /F 2>$null | Out-Null
+schtasks.exe /End /TN "KidGateTray" 2>$null | Out-Null
+schtasks.exe /Delete /TN "KidGateTray" /F 2>$null | Out-Null
+Unregister-ScheduledTask -TaskName "KidGateTray" -Confirm:$false -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
     Where-Object {
         $_.CommandLine -and (

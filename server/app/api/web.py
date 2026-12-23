@@ -28,6 +28,7 @@ from server.app.models import (
     WebSession,
     utcnow,
 )
+from server.app.schemas import CHAT_MAX_LENGTH
 from server.app.security import SESSION_COOKIE_NAME, _as_utc, is_child_role
 from server.app.services.policy_service import build_policy_payload, create_default_policy
 
@@ -304,6 +305,7 @@ def parent_dashboard_page(
         "reward_tasks": [],
         "totp_enabled": bool(totp_row is not None and totp_row.enabled),
         "audit_logs": [],
+        "chat_max_length": CHAT_MAX_LENGTH,
     }
 
     if selected_child_obj is not None:
@@ -469,6 +471,23 @@ def child_transparency_page(
         .scalars()
         .all()
     )
+    has_active_device = bool(
+        db.execute(
+            select(Device.id)
+            .where(Device.child_id == child.id, Device.is_revoked.is_(False))
+            .limit(1)
+        ).scalar_one_or_none()
+    )
+    extension_requests = (
+        db.execute(
+            select(TimeExtensionRequest)
+            .where(TimeExtensionRequest.child_id == child.id)
+            .order_by(TimeExtensionRequest.created_at.desc())
+            .limit(10)
+        )
+        .scalars()
+        .all()
+    )
     lang = resolve_language(request)
     return templates.TemplateResponse(
         request,
@@ -484,5 +503,8 @@ def child_transparency_page(
             "today": today,
             "reward_tasks": reward_tasks,
             "audit_logs": audit_logs,
+            "chat_max_length": CHAT_MAX_LENGTH,
+            "has_active_device": has_active_device,
+            "extension_requests": extension_requests,
         },
     )

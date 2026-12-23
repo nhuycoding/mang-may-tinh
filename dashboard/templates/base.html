@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="csrf-token" content="{{ csrf_token | default('') }}" />
+  <meta name="session-user-id" content="{{ user.id if user else '' }}" />
+  <meta name="session-user-role" content="{{ user.role if user else '' }}" />
   <title>{% block title %}KidGate{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg" />
 
@@ -22,7 +24,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Lora:wght@500;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    tailwind.config = {
+    if (typeof tailwind !== "undefined") {
+      tailwind.config = {
       darkMode: "class",
       theme: {
         extend: {
@@ -86,6 +89,7 @@
         }
       }
     };
+    }
   </script>
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
@@ -187,7 +191,7 @@
   </header>
 
   <!-- Toast notifications -->
-  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
+  <div id="toast-container" class="fixed top-20 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
   <!-- Main content -->
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -198,7 +202,7 @@
     KidGate &middot; Open Guardian Kit
   </footer>
 
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=4"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

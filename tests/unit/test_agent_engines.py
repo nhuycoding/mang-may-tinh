@@ -440,3 +440,208 @@ def test_agent_core_foreground_browser_gate_and_60s_debounce(tmp_path: Path, mon
     assert len(pending) == 1
     assert pending[0]["type"] == "domain_query"
     assert pending[0]["subject"] == "roblox.com"
+
+
+def test_quota_locked_persists_across_reboot_with_zero_grace_period(tmp_path: Path):
+    from agent.src.storage.db import AgentLocalDB
+    from agent.src.storage.repository import AgentRepository
+
+    mono = [1000.0]
+    wall = [datetime(2026, 11, 19, 10, 0, 0, tzinfo=timezone.utc)]
+    db_path = tmp_path / "ogk_agent.db"
+    repo1 = AgentRepository(AgentLocalDB(db_path))
+
+    eng1 = ScreenTimeEngine(
+        monotonic_fn=lambda: mono[0],
+        wall_time_fn=lambda: wall[0],
+        idle_sec_fn=lambda: 0.0,
+        locked_fn=lambda: False,
+    )
+    eng1.anchor_server_time(wall[0])
+    pol = _base_policy(weekday_quota_sec=120, grace_period_sec=60)
+
+    mono[0] += 120.0
+    wall[0] += timedelta(seconds=120)
+    r_grace = eng1.tick(pol)
+    assert r_grace.should_lock is False
+
+    mono[0] += 60.0
+    wall[0] += timedelta(seconds=60)
+    r_lock = eng1.tick(pol)
+    assert r_lock.should_lock is True
+    assert eng1.quota_locked_date == eng1.usage_date
+
+    repo1.save_daily_usage(
+        usage_date=eng1.usage_date,
+        used_sec=r_lock.used_sec,
+        bonus_sec=eng1.bonus_sec,
+        last_monotonic_sec=mono[0],
+        last_server_time=wall[0].isoformat(),
+        last_wall_time=wall[0].isoformat(),
+    )
+    repo1.set_quota_locked_date(eng1.quota_locked_date)
+
+    # Simulate PC restart with fresh DB + ScreenTimeEngine
+    repo2 = AgentRepository(AgentLocalDB(db_path))
+    eng2 = ScreenTimeEngine(
+        monotonic_fn=lambda: mono[0],
+        wall_time_fn=lambda: wall[0],
+        idle_sec_fn=lambda: 0.0,
+        locked_fn=lambda: False,
+    )
+    eng2.anchor_server_time(wall[0])
+    usage = repo2.get_latest_daily_usage(eng2.usage_date)
+    eng2.load_persisted_state(
+        used_sec=usage["used_sec"],
+        bonus_sec=usage["bonus_sec"],
+        usage_date=usage["usage_date"],
+        force_locked=repo2.get_force_locked(),
+        quota_locked_date=repo2.get_quota_locked_date(),
+    )
+    # First tick after reboot MUST lock immediately (0s grace period!)
+    r_reboot = eng2.tick(pol)
+    assert r_reboot.should_lock is True
+    assert r_reboot.is_locked is True
+
+    # Bonus minutes unlock and clear quota_locked_date
+    eng2.add_bonus_minutes(15)
+    assert eng2.quota_locked_date is None
+    r_unlocked = eng2.tick(pol)
+    assert r_unlocked.should_lock is False
+
+
+def test_force_locked_survives_date_rollover_and_clock_rollback(tmp_path: Path):
+    from agent.src.storage.db import AgentLocalDB
+    from agent.src.storage.repository import AgentRepository
+
+    mono = [100.0]
+    wall = [datetime(2026, 11, 19, 16, 59, 50, tzinfo=timezone.utc)]  # 23:59:50 UTC+7
+    db_path = tmp_path / "ogk_agent.db"
+    repo = AgentRepository(AgentLocalDB(db_path))
+    repo.save_daily_usage(
+        usage_date="2026-11-19",
+        used_sec=3600,
+        bonus_sec=0,
+        last_monotonic_sec=100.0,
+        last_server_time=wall[0].isoformat(),
+        last_wall_time=wall[0].isoformat(),
+    )
+    # Rolling clock backward to 2026-11-18 still loads 2026-11-19's 3600s usage
+    latest = repo.get_latest_daily_usage("2026-11-18")
+    assert latest["usage_date"] == "2026-11-19"
+    assert latest["used_sec"] == 3600
+
+    eng = ScreenTimeEngine(
+        monotonic_fn=lambda: mono[0],
+        wall_time_fn=lambda: wall[0],
+        idle_sec_fn=lambda: 0.0,
+        locked_fn=lambda: False,
+    )
+    eng.anchor_server_time(wall[0])
+    eng.load_persisted_state(used_sec=3600, bonus_sec=0, usage_date="2026-11-19", force_locked=True)
+
+    # Advance past midnight UTC+7 -> date rolls to 2026-11-20, force_locked MUST remain True!
+    mono[0] += 30.0
+    wall[0] += timedelta(seconds=30)
+    res = eng.tick(_base_policy())
+    assert eng.usage_date == "2026-11-20"
+    assert eng.force_locked is True
+    assert res.should_lock is True
+
+
+def test_agent_core_reconciles_server_force_lock_and_quota_on_heartbeat(tmp_path: Path, monkeypatch):
+    from agent.src.config import AgentConfig
+    import agent.src.service.agent_core as agent_core_mod
+
+    monkeypatch.setenv("OGK_AGENT_DATA_DIR", str(tmp_path))
+    cfg = AgentConfig.from_env()
+    lock_calls = []
+    monkeypatch.setattr(agent_core_mod, "lock_windows_workstation", lambda: lock_calls.append(1) or True)
+
+    core = agent_core_mod.AgentCore(cfg, enable_dns=False, enable_tray_watchdog=False, dry_run=False)
+    core._identity = {
+        "device_id": "dev-1",
+        "child_id": 1,
+        "access_token": "tok-1",
+        "refresh_token": "ref-1",
+        "hmac_secret": "sec-1",
+    }
+
+    class _FakeNet:
+        def send_heartbeat(self, *args, **kwargs):
+            return {
+                "server_time": datetime.now(timezone.utc).isoformat(),
+                "latest_policy_version": 1,
+                "policy_update_required": False,
+                "clock_skew_sec": 0,
+                "pending_commands": [],
+                "server_force_locked": True,
+                "server_used_quota_sec_today": 3600,
+            }
+
+        def fetch_audit_logs(self, *args, **kwargs):
+            return []
+
+    core.net = _FakeNet()  # type: ignore[assignment]
+    core._policy_version = 1
+    core._sync_with_server()
+
+    assert core.screentime.used_sec == 3600.0
+    assert core.screentime.force_locked is True
+    assert core.repo.get_force_locked() is True
+    assert len(lock_calls) >= 1
+
+
+def test_agent_core_ipc_refreshes_expired_token_and_enforces_chat_limit(tmp_path: Path, monkeypatch):
+    import httpx
+    from agent.src.config import AgentConfig
+    import agent.src.service.agent_core as agent_core_mod
+
+    monkeypatch.setenv("OGK_AGENT_DATA_DIR", str(tmp_path))
+    cfg = AgentConfig.from_env()
+    core = agent_core_mod.AgentCore(cfg, enable_dns=False, enable_tray_watchdog=False)
+    core.repo.save_identity(
+        device_id="dev-1",
+        child_id=1,
+        server_url="https://127.0.0.1:8443",
+        server_cert_sha256="a" * 64,
+        access_token="expired-tok",
+        refresh_token="ref-tok",
+        hmac_secret="hmac-sec",
+    )
+    core._identity = core.repo.get_identity()
+
+    class _FakeNet:
+        def refresh_access_token(self, refresh_token):
+            return {"access_token": "fresh-tok"}
+
+        def send_family_chat(self, access_token, content):
+            if access_token == "expired-tok":
+                req = httpx.Request("POST", "https://127.0.0.1:8443/commands/agent/chat")
+                resp = httpx.Response(401, request=req)
+                raise httpx.HTTPStatusError("401", request=req, response=resp)
+            return {"id": 1, "content": content}
+
+        def submit_extension_request(self, access_token, requested_minutes=15, reason=""):
+            if access_token == "expired-tok":
+                req = httpx.Request("POST", "https://127.0.0.1:8443/events/extension-request")
+                resp = httpx.Response(401, request=req)
+                raise httpx.HTTPStatusError("401", request=req, response=resp)
+            return {"id": 99, "requested_minutes": requested_minutes, "reason": reason}
+
+    core.net = _FakeNet()  # type: ignore[assignment]
+
+    # Over 500 chars rejected locally
+    too_long = core._ipc_send_chat("x" * 501)
+    assert too_long["status"] == "error"
+
+    # Valid message refreshes expired token on 401 and succeeds
+    ok_chat = core._ipc_send_chat("Chào ba mẹ")
+    assert ok_chat["status"] == "ok"
+    assert core._identity["access_token"] == "fresh-tok"
+
+    # Extension request also works with refreshed token
+    core._identity["access_token"] = "expired-tok"
+    ok_ext = core._ipc_request_time(15, "Làm nốt bài tập")
+    assert ok_ext["status"] == "sent"
+    assert core._identity["access_token"] == "fresh-tok"

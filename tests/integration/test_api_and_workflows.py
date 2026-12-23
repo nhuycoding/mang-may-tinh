@@ -308,3 +308,154 @@ def test_data_retention_90_days_and_delete_all_child_data_wipe(client: TestClien
     assert body["status"] == "wiped"
     assert body["devices_queued"] >= 1
     assert client.get(f"/events?child_id={cid}").json()["total"] == 0
+
+
+def test_child_web_chat_and_character_limit(client: TestClient):
+    p_headers = _login(client, "parent@ogk.local", "ParentPass123!")
+    cid = client.get("/auth/children").json()[0]["id"]
+    enrolled = _enroll_test_device(client, p_headers, cid, name="Chat-PC")
+    dev_h = {"Authorization": f"Bearer {enrolled['access_token']}"}
+
+    with TestClient(app) as c_child:
+        ch_headers = _login(c_child, "child@ogk.local", "ChildPass123!")
+
+        # Boundary: 500-char Vietnamese Unicode message succeeds (201)
+        msg_500 = "Xin chào ba mẹ! " + ("a" * 484)
+        assert len(msg_500) == 500
+        r_ok = c_child.post(
+            f"/commands/chat/{cid}",
+            json={"content": msg_500},
+            headers=ch_headers,
+        )
+        assert r_ok.status_code == 201, r_ok.text
+        assert r_ok.json()["sender_role"] == "child"
+        assert r_ok.json()["content"] == msg_500
+
+        # Over limit (501 chars) rejected (422)
+        r_over = c_child.post(
+            f"/commands/chat/{cid}",
+            json={"content": "b" * 501},
+            headers=ch_headers,
+        )
+        assert r_over.status_code == 422
+
+        # Whitespace-only rejected (422)
+        r_blank = c_child.post(
+            f"/commands/chat/{cid}",
+            json={"content": "   "},
+            headers=ch_headers,
+        )
+        assert r_blank.status_code == 422
+
+    # Parent sees child's message and replies
+    msgs = client.get(f"/commands/chat/{cid}").json()
+    assert any(m["sender_role"] == "child" and m["content"] == msg_500 for m in msgs)
+
+    r_reply = client.post(
+        f"/commands/chat/{cid}",
+        json={"content": "Ba mẹ nhận được rồi nhé!"},
+        headers=p_headers,
+    )
+    assert r_reply.status_code == 201
+    assert r_reply.json()["sender_role"] == "parent"
+
+    # Agent endpoint also enforces 500-char limit
+    r_agent_over = client.post("/commands/agent/chat", json={"content": "c" * 501}, headers=dev_h)
+    assert r_agent_over.status_code == 422
+
+
+def test_child_web_extension_request_list_and_whitespace_reason(client: TestClient):
+    p_headers = _login(client, "parent@ogk.local", "ParentPass123!")
+    cid = client.get("/auth/children").json()[0]["id"]
+    _enroll_test_device(client, p_headers, cid, name="Ext-PC")
+
+    with TestClient(app) as c_child:
+        ch_headers = _login(c_child, "child@ogk.local", "ChildPass123!")
+        r_sub = c_child.post(
+            f"/events/child/extension-request?child_id={cid}",
+            json={"requested_minutes": 30, "reason": "   "},
+            headers=ch_headers,
+        )
+        assert r_sub.status_code == 201, r_sub.text
+        data = r_sub.json()
+        assert data["requested_minutes"] == 30
+        assert data["reason"] == "Requesting extra study/play time"
+
+        r_list = c_child.get(f"/events/child/extension-requests?child_id={cid}")
+        assert r_list.status_code == 200
+        assert any(item["id"] == data["id"] for item in r_list.json())
+
+    # Parent approves -> queues add_15_mins command
+    r_dec = client.post(
+        f"/commands/extension-requests/{data['id']}/decision",
+        json={"decision": "approved"},
+        headers=p_headers,
+    )
+    assert r_dec.status_code == 200
+    assert r_dec.json()["status"] == "approved"
+
+
+def test_heartbeat_returns_authoritative_force_lock_and_used_quota(client: TestClient):
+    p_headers = _login(client, "parent@ogk.local", "ParentPass123!")
+    cid = client.get("/auth/children").json()[0]["id"]
+    enrolled = _enroll_test_device(client, p_headers, cid, name="Reboot-Lock-PC")
+    dev_id = enrolled["device_id"]
+    dev_h = {"Authorization": f"Bearer {enrolled['access_token']}"}
+
+    # First heartbeat records 1800s used
+    hb1 = client.post(
+        "/events/heartbeat",
+        json={
+            "status": "online",
+            "used_quota_sec_today": 1800,
+            "current_policy_version": 1,
+            "client_time": datetime.now(timezone.utc).isoformat(),
+            "clock_tamper_detected": False,
+        },
+        headers=dev_h,
+    )
+    assert hb1.status_code == 200
+    assert hb1.json()["server_force_locked"] is False
+    assert hb1.json()["server_used_quota_sec_today"] == 1800
+
+    # Parent locks device remotely
+    r_lock = client.post("/commands", json={"device_id": dev_id, "command_type": "lock_now"}, headers=p_headers)
+    assert r_lock.status_code == 201
+
+    # Simulate reboot where local DB lost state (agent sends status="online", used=0)
+    hb2 = client.post(
+        "/events/heartbeat",
+        json={
+            "status": "online",
+            "used_quota_sec_today": 0,
+            "current_policy_version": 1,
+            "client_time": datetime.now(timezone.utc).isoformat(),
+            "clock_tamper_detected": False,
+        },
+        headers=dev_h,
+    )
+    assert hb2.status_code == 200
+    assert hb2.json()["server_force_locked"] is True
+    assert hb2.json()["server_used_quota_sec_today"] == 1800
+
+    # Device status must stay 'locked' on server
+    devs = client.get("/enroll/devices").json()
+    dev_row = next(d for d in devs if d["id"] == dev_id)
+    assert dev_row["status"] == "locked"
+
+    # Parent unlocks -> heartbeat reflects server_force_locked=False
+    r_unlock = client.post("/commands", json={"device_id": dev_id, "command_type": "unlock"}, headers=p_headers)
+    assert r_unlock.status_code == 201
+    hb3 = client.post(
+        "/events/heartbeat",
+        json={
+            "status": "online",
+            "used_quota_sec_today": 1800,
+            "current_policy_version": 1,
+            "client_time": datetime.now(timezone.utc).isoformat(),
+            "clock_tamper_detected": False,
+        },
+        headers=dev_h,
+    )
+    assert hb3.status_code == 200
+    assert hb3.json()["server_force_locked"] is False

@@ -108,7 +108,7 @@ document.getElementById("login-form").addEventListener("submit", async (e) => {
       errBox.classList.remove("hidden");
       return;
     }
-    if (data.user.role === "child-view") {
+    if (data.user.role === "child-view" || data.user.role === "child") {
       window.location.href = "/child";
     } else {
       window.location.href = "/dashboard";

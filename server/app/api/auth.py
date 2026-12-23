@@ -158,11 +158,15 @@ def login(
         user_agent=request.headers.get("User-Agent"),
     )
 
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
+    )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=raw_token,
         httponly=True,
-        secure=settings.cookie_secure,
+        secure=settings.cookie_secure and is_https,
         samesite="lax",
         max_age=settings.session_ttl_hours * 3600,
         path="/",

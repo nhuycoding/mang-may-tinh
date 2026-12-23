@@ -38,8 +38,22 @@ class RewardTaskCreateRequest(BaseModel):
     reward_minutes: int = Field(default=15, ge=5, le=120)
 
 
+CHAT_MAX_LENGTH = 500
+
+
 class FamilyMessageCreateRequest(BaseModel):
-    content: str = Field(min_length=1, max_length=1000)
+    content: str = Field(min_length=1, max_length=CHAT_MAX_LENGTH)
+    sender_context: Literal["parent", "child"] | None = None
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Message cannot be empty.")
+        if len(stripped) > CHAT_MAX_LENGTH:
+            raise ValueError(f"Message cannot exceed {CHAT_MAX_LENGTH} characters.")
+        return stripped
 
 
 class DeviceSnapshotUploadRequest(BaseModel):
@@ -276,6 +290,8 @@ class HeartbeatResponse(BaseModel):
     policy_update_required: bool
     clock_skew_sec: int
     pending_commands: list[PendingCommandOut]
+    server_force_locked: bool = False
+    server_used_quota_sec_today: int = 0
 
 
 # ---------------------------------------------------------------------------

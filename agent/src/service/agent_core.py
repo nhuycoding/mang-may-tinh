@@ -40,6 +40,7 @@ from agent.src.service.network_dns import (
 from agent.src.service.screentime import (
     ScreenTimeEngine,
     get_windows_idle_seconds,
+    is_workstation_locked,
     lock_windows_workstation,
     show_dry_run_lock_overlay,
 )
@@ -47,6 +48,7 @@ from agent.src.storage.db import AgentLocalDB
 from agent.src.storage.repository import AgentRepository, utcnow_iso
 
 logger = logging.getLogger("ogk.agent")
+CHAT_MAX_LENGTH = 500
 
 
 class AgentCore:
@@ -303,8 +305,10 @@ class AgentCore:
         if not self._identity or not self.net:
             return {"status": "not_enrolled"}
         try:
-            res = self.net.submit_extension_request(
-                self._identity["access_token"], requested_minutes=requested_minutes, reason=reason
+            res = self._call_with_refresh(
+                lambda tok: self.net.submit_extension_request(
+                    tok, requested_minutes=requested_minutes, reason=reason
+                )
             )
             return {"status": "sent", "request": res}
         except Exception as exc:
@@ -322,7 +326,7 @@ class AgentCore:
         if not self._identity or not self.net:
             return {"tasks": [], "online": False}
         try:
-            tasks = self.net.fetch_reward_tasks(self._identity["access_token"])
+            tasks = self._call_with_refresh(lambda tok: self.net.fetch_reward_tasks(tok))
             return {"tasks": tasks, "online": True}
         except Exception as exc:
             return {"tasks": [], "online": False, "detail": str(exc)}
@@ -331,7 +335,7 @@ class AgentCore:
         if not self._identity or not self.net:
             return {"status": "not_enrolled"}
         try:
-            res = self.net.complete_reward_task(self._identity["access_token"], task_id)
+            res = self._call_with_refresh(lambda tok: self.net.complete_reward_task(tok, task_id))
             return {"status": "ok", "task": res}
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
@@ -341,7 +345,7 @@ class AgentCore:
         if not self._identity or not self.net:
             return {"messages": [], "online": False}
         try:
-            msgs = self.net.fetch_family_chat(self._identity["access_token"])
+            msgs = self._call_with_refresh(lambda tok: self.net.fetch_family_chat(tok))
             return {"messages": msgs, "online": True}
         except Exception as exc:
             return {"messages": [], "online": False, "detail": str(exc)}
@@ -349,8 +353,13 @@ class AgentCore:
     def _ipc_send_chat(self, content: str) -> dict[str, Any]:
         if not self._identity or not self.net:
             return {"status": "not_enrolled"}
+        text = content.strip()
+        if not text:
+            return {"status": "error", "detail": "Message cannot be empty."}
+        if len(text) > CHAT_MAX_LENGTH:
+            return {"status": "error", "detail": f"Message cannot exceed {CHAT_MAX_LENGTH} characters."}
         try:
-            res = self.net.send_family_chat(self._identity["access_token"], content)
+            res = self._call_with_refresh(lambda tok: self.net.send_family_chat(tok, text))
             return {"status": "ok", "message": res}
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
@@ -359,7 +368,7 @@ class AgentCore:
         if not self._identity or not self.net:
             return {"status": "not_enrolled"}
         try:
-            res = self.net.upload_snapshot(self._identity["access_token"], image_b64)
+            res = self._call_with_refresh(lambda tok: self.net.upload_snapshot(tok, image_b64))
             return {"status": "ok", "snapshot": res}
         except Exception as exc:
             return {"status": "error", "detail": str(exc)}
@@ -502,6 +511,17 @@ class AgentCore:
         elif cmd_type == "add_15_mins":
             mins = int(payload.get("minutes", 15))
             self.screentime.add_bonus_minutes(mins)
+            self.repo.set_force_locked(False)
+            self.repo.set_quota_locked_date(None)
+            self.repo.save_daily_usage(
+                usage_date=self.screentime.usage_date,
+                used_sec=int(self.screentime.used_sec),
+                bonus_sec=self.screentime.bonus_sec,
+                last_monotonic_sec=time.monotonic(),
+                last_server_time=self._last_verified_server_time,
+                last_wall_time=utcnow_iso(),
+                tamper_detected_count=self.screentime.tamper_detected_count,
+            )
             self._notified_lock_reason = None
             self._enforce_lock = False
             self.push_notification("Extra Time Granted", f"Parent added +{mins} minutes today!", "info")
@@ -510,7 +530,9 @@ class AgentCore:
             self.screentime.used_sec = 0.0
             self.screentime.bonus_sec = 0
             self.screentime.force_locked = False
+            self.screentime.quota_locked_date = None
             self.repo.set_force_locked(False)
+            self.repo.set_quota_locked_date(None)
             self.push_notification("Data Wiped", "Parent deleted local activity data.", "info")
         elif cmd_type == "take_snapshot":
             self._snapshot_requested = True
@@ -562,9 +584,37 @@ class AgentCore:
             if hb.get("policy_update_required") or self._policy_version == 0:
                 self.refresh_policy_now()
 
+            # Reconcile server-authoritative used quota floor (prevents reboot WAL loss bypass)
+            srv_used = int(hb.get("server_used_quota_sec_today") or 0)
+            if srv_used > int(self.screentime.used_sec):
+                self.screentime.used_sec = float(srv_used)
+                self.repo.save_daily_usage(
+                    usage_date=self.screentime.usage_date,
+                    used_sec=srv_used,
+                    bonus_sec=self.screentime.bonus_sec,
+                    last_monotonic_sec=time.monotonic(),
+                    last_server_time=self._last_verified_server_time,
+                    last_wall_time=utcnow_iso(),
+                    tamper_detected_count=self.screentime.tamper_detected_count,
+                )
+
             # Execute any pending commands returned in heartbeat fallback
             for cmd in hb.get("pending_commands", []):
                 self.execute_command(cmd)
+
+            # Reconcile server-authoritative force_lock state (prevents bypass after reboot)
+            if hb.get("server_force_locked") is True and not self.screentime.force_locked:
+                with self._policy_lock:
+                    paused = self.screentime.is_parent_paused(self._policy_payload)
+                if not paused:
+                    lock_reason = "Locked remotely by parent."
+                    self.screentime.force_locked = True
+                    self.screentime.is_locked = True
+                    self.screentime.last_lock_reason = lock_reason
+                    self._notified_lock_reason = lock_reason
+                    self._enforce_lock = True
+                    self.repo.set_force_locked(True)
+                    self._trigger_workstation_lock(lock_reason, force_overlay=True)
 
             # Batch-sync buffered offline events using idempotency_key
             unsynced = self.repo.get_unsynced_events(limit=100)
@@ -646,6 +696,7 @@ class AgentCore:
         """Dedicated 1-second monotonic screen-time tick loop with immediate state-change sync."""
         last_persist_mono = time.monotonic()
         prev_locked = self.screentime.is_locked
+        prev_quota_locked_date = self.screentime.quota_locked_date
 
         while not self._stop_event.is_set():
             now_mono = time.monotonic()
@@ -653,6 +704,12 @@ class AgentCore:
                 payload = dict(self._policy_payload)
                 policy_id = self._policy_id
                 last_srv_time = self._last_verified_server_time
+
+            if not payload and self.screentime.force_locked:
+                self._enforce_lock = True
+                self._trigger_workstation_lock("Locked remotely by parent.")
+                self._stop_event.wait(timeout=1.0)
+                continue
 
             if payload and self._identity:
                 tick_res = self.screentime.tick(
@@ -738,7 +795,11 @@ class AgentCore:
                 # Persist usage every 5 seconds or immediately on lock state change
                 state_changed = tick_res.is_locked != prev_locked
                 prev_locked = tick_res.is_locked
-                if state_changed or (now_mono - last_persist_mono) >= 5.0:
+                quota_lock_changed = self.screentime.quota_locked_date != prev_quota_locked_date
+                if quota_lock_changed:
+                    prev_quota_locked_date = self.screentime.quota_locked_date
+                    self.repo.set_quota_locked_date(self.screentime.quota_locked_date)
+                if state_changed or quota_lock_changed or (now_mono - last_persist_mono) >= 5.0:
                     self.repo.save_daily_usage(
                         usage_date=self.screentime.usage_date,
                         used_sec=tick_res.used_sec,
@@ -769,16 +830,21 @@ class AgentCore:
         )
 
         # Load persisted daily usage & cached policy for immediate offline enforcement
-        usage = self.repo.get_daily_usage(self.screentime.usage_date)
-        group_usage = self.repo.get_app_group_usage(self.screentime.usage_date)
+        usage = self.repo.get_latest_daily_usage(self.screentime.usage_date)
+        group_usage = self.repo.get_app_group_usage(usage["usage_date"])
         persisted_force_locked = self.repo.get_force_locked()
-        self._enforce_lock = persisted_force_locked
+        persisted_quota_locked_date = self.repo.get_quota_locked_date()
         self.screentime.load_persisted_state(
             used_sec=usage["used_sec"],
             bonus_sec=usage["bonus_sec"],
             usage_date=usage["usage_date"],
             group_used_sec=group_usage,
             force_locked=persisted_force_locked,
+            quota_locked_date=persisted_quota_locked_date,
+        )
+        self._enforce_lock = bool(
+            persisted_force_locked
+            or (persisted_quota_locked_date and persisted_quota_locked_date == usage["usage_date"])
         )
         cached_policy = self.repo.get_cached_policy()
         if cached_policy:
@@ -802,6 +868,13 @@ class AgentCore:
         )
         self.ipc_server.start()
 
+        # Immediately enforce persisted lock state BEFORE any potentially slow network sync
+        if self._enforce_lock:
+            self._trigger_workstation_lock(
+                self.screentime.last_lock_reason or "Locked remotely by parent.",
+                force_overlay=True,
+            )
+
         # Start Local DNS Proxy (127.0.0.1:53) & bind Windows network adapters if Admin/SYSTEM
         if self.enable_dns:
             self.dns_proxy = LocalDNSProxyServer(
@@ -824,16 +897,14 @@ class AgentCore:
             except OSError as exc:
                 logger.error("Could not bind Local DNS Proxy on %s:%d: %s", self.config.dns_bind_host, self.config.dns_bind_port, exc)
 
-        # Initial server sync before starting enforcement threads
-        self._sync_with_server()
-
-        # Start WebSocket real-time listener (urgent commands + policy_updated)
+        # Start dedicated 1-second screen-time counter & WebSocket listener BEFORE initial sync
+        self._st_thread = threading.Thread(target=self._run_screentime_loop, name="ogk-screentime", daemon=True)
+        self._st_thread.start()
         self._ws_thread = threading.Thread(target=self._run_ws_listener, name="ogk-ws", daemon=True)
         self._ws_thread.start()
 
-        # Start dedicated 1-second screen-time counter thread
-        self._st_thread = threading.Thread(target=self._run_screentime_loop, name="ogk-screentime", daemon=True)
-        self._st_thread.start()
+        # Kick off initial server sync asynchronously so boot-time network timeouts never delay lock enforcement
+        threading.Thread(target=self._sync_with_server, name="ogk-sync-init", daemon=True).start()
 
         last_hb_mono = time.monotonic()
         last_dns_guard_mono = time.monotonic()
@@ -847,8 +918,8 @@ class AgentCore:
             # MANDATORY Anti-Abuse Watchdog: no stealth mode!
             if self.enable_tray_watchdog:
                 if (now_mono - self._last_tray_heartbeat_mono) > self.config.tray_watchdog_timeout_sec:
-                    if not self._is_user_desktop_active():
-                        # Wait patiently while PC is still on Windows Login screen after reboot
+                    if not self._is_user_desktop_active() or is_workstation_locked() or self._enforce_lock:
+                        # Wait patiently while PC is on Windows Lock/Login screen or rebooting locked
                         self._last_tray_heartbeat_mono = now_mono
                     else:
                         self._log_and_self_terminate(
@@ -946,6 +1017,21 @@ class AgentCore:
     def stop(self) -> None:
         self._stop_event.set()
         if self._identity:
+            try:
+                self.repo.save_daily_usage(
+                    usage_date=self.screentime.usage_date,
+                    used_sec=int(self.screentime.used_sec),
+                    bonus_sec=self.screentime.bonus_sec,
+                    last_monotonic_sec=time.monotonic(),
+                    last_server_time=self._last_verified_server_time,
+                    last_wall_time=utcnow_iso(),
+                    tamper_detected_count=self.screentime.tamper_detected_count,
+                )
+                if self.screentime.group_used_sec:
+                    self.repo.save_app_group_usage(self.screentime.usage_date, self.screentime.group_used_sec)
+                self.repo.set_quota_locked_date(self.screentime.quota_locked_date)
+            except Exception:
+                pass
             for uev in self.app_controller.flush_active_session():
                 self.repo.enqueue_event(
                     device_id=self._identity["device_id"],

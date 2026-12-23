@@ -49,7 +49,7 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
     """Enforce global IP-based rate limiting and attach security headers."""
     settings = get_settings()
     ip = get_client_ip(request)
-    if request.url.path != "/health":
+    if request.url.path != "/health" and not request.url.path.startswith("/static/"):
         if not rate_limiter.check(ip, "global", settings.rate_limit_per_minute):
             return JSONResponse(
                 status_code=429,

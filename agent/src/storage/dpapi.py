@@ -23,8 +23,8 @@ def _fallback_key() -> bytes:
                 return raw
         except Exception:
             pass
-    # Machine-local deterministic fallback for unit tests only
-    seed = f"{os.environ.get('COMPUTERNAME', 'ogk-host')}:{os.environ.get('USERNAME', 'system')}:ogk"
+    # Machine-local deterministic fallback for unit tests / non-DPAPI environments
+    seed = f"{os.environ.get('COMPUTERNAME', 'ogk-host')}:ogk-machine-fallback"
     return hashlib.sha256(seed.encode("utf-8")).digest()
 
 

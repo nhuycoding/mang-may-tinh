@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # Auth lockout & rate limiting (F5)
     max_failed_logins: int = 5
     lockout_minutes: int = 15
-    rate_limit_per_minute: int = 120
+    rate_limit_per_minute: int = 600
     login_rate_limit_per_minute: int = 15
 
     # Data retention (F3)
