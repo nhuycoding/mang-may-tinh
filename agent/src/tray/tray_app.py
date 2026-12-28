@@ -192,21 +192,124 @@ class OGKTrayApp:
 
     def _open_request_time_dialog(self, _icon=None, _item=None) -> None:
         def _run() -> None:
-            root = tk.Tk()
-            root.withdraw()
-            root.attributes("-topmost", True)
-            reason = simpledialog.askstring(
-                self._t("req_dialog_title"),
-                self._t("req_dialog_prompt"),
-                parent=root,
-            )
-            root.destroy()
-            if reason is None:
+            result: dict[str, Any] = {"submitted": False, "minutes": 15, "reason": ""}
+            win = tk.Tk()
+            win.title(self._t("req_dialog_title"))
+            win.geometry("380x270")
+            win.resizable(False, False)
+            win.configure(bg="#f8fafc")
+            win.attributes("-topmost", True)
+
+            tk.Label(
+                win,
+                text=self._t("req_dialog_title"),
+                font=("Segoe UI", 12, "bold"),
+                bg="#f8fafc",
+                fg="#0f172a",
+                pady=8,
+            ).pack(side=tk.TOP, fill=tk.X)
+
+            tk.Label(
+                win,
+                text=self._t("req_dialog_minutes"),
+                font=("Segoe UI", 9, "bold"),
+                bg="#f8fafc",
+                fg="#334155",
+                anchor="w",
+            ).pack(side=tk.TOP, fill=tk.X, padx=16, pady=(4, 4))
+
+            btn_row = tk.Frame(win, bg="#f8fafc")
+            btn_row.pack(side=tk.TOP, fill=tk.X, padx=16, pady=(0, 10))
+            selected_mins = tk.IntVar(value=15)
+            minute_btns: dict[int, tk.Button] = {}
+
+            def _select_mins(m: int) -> None:
+                selected_mins.set(m)
+                for val, b in minute_btns.items():
+                    if val == m:
+                        b.configure(bg="#4f46e5", fg="#ffffff", relief=tk.FLAT)
+                    else:
+                        b.configure(bg="#e2e8f0", fg="#0f172a", relief=tk.FLAT)
+
+            for m in (15, 30, 45, 60):
+                b = tk.Button(
+                    btn_row,
+                    text=f"+{m}m",
+                    font=("Segoe UI", 9, "bold"),
+                    width=6,
+                    pady=4,
+                    cursor="hand2",
+                    command=lambda val=m: _select_mins(val),
+                )
+                b.pack(side=tk.LEFT, padx=(0, 8))
+                minute_btns[m] = b
+            _select_mins(15)
+
+            tk.Label(
+                win,
+                text=self._t("req_dialog_reason"),
+                font=("Segoe UI", 9, "bold"),
+                bg="#f8fafc",
+                fg="#334155",
+                anchor="w",
+            ).pack(side=tk.TOP, fill=tk.X, padx=16, pady=(0, 4))
+
+            reason_var = tk.StringVar()
+            reason_entry = tk.Entry(win, textvariable=reason_var, font=("Segoe UI", 10))
+            reason_entry.pack(side=tk.TOP, fill=tk.X, padx=16, ipady=5)
+            reason_entry.focus_set()
+
+            action_row = tk.Frame(win, bg="#f8fafc")
+            action_row.pack(side=tk.BOTTOM, fill=tk.X, padx=16, pady=14)
+
+            def _submit(_event=None) -> None:
+                result["submitted"] = True
+                result["minutes"] = selected_mins.get()
+                result["reason"] = reason_var.get().strip()[:255]
+                win.destroy()
+
+            def _cancel() -> None:
+                win.destroy()
+
+            tk.Button(
+                action_row,
+                text=self._t("req_dialog_submit"),
+                font=("Segoe UI", 9, "bold"),
+                bg="#4f46e5",
+                fg="#ffffff",
+                relief=tk.FLAT,
+                padx=14,
+                pady=6,
+                cursor="hand2",
+                command=_submit,
+            ).pack(side=tk.RIGHT)
+
+            tk.Button(
+                action_row,
+                text=self._t("req_dialog_cancel"),
+                font=("Segoe UI", 9),
+                bg="#e2e8f0",
+                fg="#334155",
+                relief=tk.FLAT,
+                padx=12,
+                pady=6,
+                cursor="hand2",
+                command=_cancel,
+            ).pack(side=tk.RIGHT, padx=(0, 8))
+
+            reason_entry.bind("<Return>", _submit)
+            win.mainloop()
+
+            if not result["submitted"]:
                 return
             try:
-                res = self._ipc_post("/ipc/request-time", {"requested_minutes": 15, "reason": reason})
+                mins = int(result["minutes"])
+                res = self._ipc_post(
+                    "/ipc/request-time",
+                    {"requested_minutes": mins, "reason": result["reason"]},
+                )
                 status_msg = (
-                    self._t("req_sent_ok")
+                    self._t("req_sent_ok", mins=mins)
                     if res.get("status") == "sent"
                     else self._t("req_sent_offline")
                 )
@@ -312,6 +415,7 @@ class OGKTrayApp:
                 state=tk.DISABLED,
             )
             box.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
+            box.tag_configure("parent_name", foreground="#1d4ed8", font=("Segoe UI", 10, "bold"))
 
             closed_flag = {"closed": False}
 
@@ -328,7 +432,12 @@ class OGKTrayApp:
                         who = self._t("chat_you") if role == "child" else str(m.get("sender_name", "Ba mẹ"))
                         t_str = _format_vn_ts(str(m.get("created_at", "")))
                         t_short = t_str[11:16] if len(t_str) >= 16 else ""
-                        box.insert(tk.END, f"[{t_short}] {who}: {m.get('content', '')}\n\n")
+                        box.insert(tk.END, f"[{t_short}] ")
+                        if role != "child":
+                            box.insert(tk.END, who, "parent_name")
+                        else:
+                            box.insert(tk.END, who)
+                        box.insert(tk.END, f": {m.get('content', '')}\n\n")
                 box.see(tk.END)
                 box.configure(state=tk.DISABLED)
 

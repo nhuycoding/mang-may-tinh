@@ -1425,9 +1425,7 @@ function renderFamilyChat(messages, forceScroll = false) {
     return `
       <div class="flex flex-col ${isParent ? "items-end" : "items-start"}">
         <span class="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">${escapeHtmlChat(m.sender_name)} • ${tStr}</span>
-        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${isParent ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">
-          ${escapeHtmlChat(m.content)}
-        </div>
+        <div class="max-w-[80%] rounded-2xl px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${isParent ? "bg-indigo-600 text-white" : "bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600"}">${escapeHtmlChat(m.content)}</div>
       </div>
     `;
   }).join("");

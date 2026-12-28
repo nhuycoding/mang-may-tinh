@@ -285,7 +285,6 @@ def get_today_child_transparency(
         for d in db.execute(select(Device).where(Device.child_id == child.id)).scalars().all()
         if not d.is_revoked
     ]
-    used_today_sec = sum(d.used_quota_sec_today for d in devices)
     is_locked = any(d.status == "locked" for d in devices)
     is_online = any(
         d.last_heartbeat_at is not None
@@ -293,6 +292,16 @@ def get_today_child_transparency(
         and d.status in ("online", "locked")
         for d in devices
     )
+    used_today_sec = 0
+    for d in devices:
+        dev_used = int(d.used_quota_sec_today or 0)
+        if d.status == "online" and d.last_heartbeat_at is not None:
+            hb_at = _as_utc(d.last_heartbeat_at)
+            if hb_at is not None:
+                delta = (now - hb_at).total_seconds()
+                if 0 < delta <= 120:
+                    dev_used += min(int(delta), 65)
+        used_today_sec += dev_used
     is_weekend = now_vn.weekday() >= 5
     base_quota_sec = (
         (policy.weekend_quota_sec if is_weekend else policy.weekday_quota_sec) if policy else 7200

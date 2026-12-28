@@ -200,7 +200,7 @@
   "child_subtitle": "Tổng hợp thời gian sử dụng, ứng dụng, tên miền chính và lịch sử thay đổi quy tắc.",
   "child_time_left": "Thời gian còn lại",
   "child_used_of": "Đã dùng {used} / {quota} phút",
-  "child_request_more_time": "Xin thêm thời gian (+15 phút)",
+  "child_request_more_time": "Xin thêm thời gian",
   "child_request_prompt": "Lý do em cần thêm 15 phút? (ví dụ: làm nốt bài tập)",
   "child_request_sent": "Đã gửi yêu cầu xin thêm 15 phút tới phụ huynh!",
   "child_request_sent_mins": "Đã gửi yêu cầu xin thêm +{mins} phút tới phụ huynh!",
