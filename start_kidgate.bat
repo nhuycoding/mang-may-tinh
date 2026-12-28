@@ -22,6 +22,14 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+".venv\Scripts\python.exe" -c "import httpx, websockets, dnslib, pystray, PIL, psutil, cryptography, pydantic, fastapi, uvicorn" >nul 2>&1
+if errorlevel 1 (
+    call :install_deps
+    if errorlevel 1 (
+        pause
+        exit /b 1
+    )
+)
 
 :: 3. Menu chon che do khoi dong
 echo.
@@ -313,12 +321,11 @@ if not exist ".venv\Scripts\python.exe" (
     exit /b 1
 )
 
+:install_deps
 echo [Setup 1/4] Dang cai dat thu vien tu requirements.txt ^(co the mat 1-3 phut^)...
-".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r server\requirements.txt -r agent\requirements.txt
 if errorlevel 1 (
     echo [LOI] Cai dat thu vien that bai! Kiem tra ket noi mang va thu lai.
-    rmdir /s /q ".venv"
     exit /b 1
 )
 exit /b 0

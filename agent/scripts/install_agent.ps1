@@ -56,18 +56,11 @@ Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Na
 try {
     $TrayAction = New-ScheduledTaskAction -Execute $PythonW -Argument "-m agent.src.tray.tray_app" -WorkingDirectory $ProjectRoot
     $TrayTrigger = New-ScheduledTaskTrigger -AtLogOn
-    $TrayPrincipal = New-ScheduledTaskPrincipal -GroupId "BUILTIN\Users" -LogonType Interactive
+    $TrayPrincipal = New-ScheduledTaskPrincipal -GroupId "BUILTIN\Users"
     $TraySettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName "KidGateTray" -Action $TrayAction -Trigger $TrayTrigger -Principal $TrayPrincipal -Settings $TraySettings -Force | Out-Null
 } catch {
     Write-Host "[OGK] Note: KidGateTray logon task registration skipped: $_" -ForegroundColor Yellow
-}
-
-if ($ConfigureLocalDNS) {
-    Write-Host "[OGK] 6. Pointing active network adapters DNS to 127.0.0.1 (Local DNS Proxy)..." -ForegroundColor Cyan
-    Get-NetAdapter | Where-Object { $_.Status -eq "Up" } | ForEach-Object {
-        Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses ("127.0.0.1")
-    }
 }
 
 Write-Host "[OGK] Starting OGKAgent service..." -ForegroundColor Green
@@ -86,7 +79,17 @@ try {
 
 if (-not $serviceRunning) {
     Stop-Service -Name "OGKAgent" -Force -ErrorAction SilentlyContinue
-    & $PythonExe -m agent.src.service.windows_service remove 2>$null | Out-Null
+    Push-Location $ProjectRoot
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $PythonExe -m agent.src.service.windows_service remove 2>$null | Out-Null
+        sc.exe delete OGKAgent 2>$null | Out-Null
+        $global:LASTEXITCODE = 0
+    } finally {
+        $ErrorActionPreference = $prevPref
+        Pop-Location
+    }
     $Action = New-ScheduledTaskAction -Execute $PythonW -Argument "-m agent.src.service.windows_service --console" -WorkingDirectory $ProjectRoot
     $Trigger = New-ScheduledTaskTrigger -AtStartup
     $Principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
@@ -101,4 +104,12 @@ if (-not $serviceRunning) {
         throw "Failed to start KidGateAgent background task (state: $taskState)."
     }
 }
+
+if ($ConfigureLocalDNS) {
+    Write-Host "[OGK] 6. Pointing active network adapters DNS to 127.0.0.1 (Local DNS Proxy)..." -ForegroundColor Cyan
+    Get-NetAdapter | Where-Object { $_.Status -eq "Up" } | ForEach-Object {
+        Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses ("127.0.0.1")
+    }
+}
+
 Write-Host "[OGK] Installation complete!" -ForegroundColor Green
